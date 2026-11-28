@@ -42,4 +42,23 @@ module.exports = async (page, { open, check, sample, toast }) => {
   check(/with its 1 pigeon entry/.test(asked) && await page.evaluate(() => !window.FAKE.tables.races.some(r => r.id === 78)), `a race 6+ months old is deleted with its entries (${asked.slice(0, 80)})`);
   await page.click('[data-create-schedule]');
   check(!(await page.locator('[data-delete-race]').isVisible()), 'no Delete when creating');
+
+  // Official release: saved without it; "Apply release date & time" opens a pop-up.
+  await open('/repo/pages/admin/races/page.js', sample + `F.tables.race_points=[{id:1,location:'Batangas',latitude:13,longitude:121}];F.tables.races[0].status='draft';F.tables.races[0].release_at_utc=null;`);
+  await page.click('[data-race-row="5"]').catch(() => {});
+  check(/Not set/.test(await page.locator('[data-release-text]').innerText()) && !(await page.locator('input[name=release_date][type=date]').count()), 'release shown as text, no date fields in the form');
+  await page.click('[data-save-schedule]'); await page.waitForTimeout(300);
+  check(/Schedule saved/.test(await toast()), 'a schedule saves without a release date and time');
+  await page.click('[data-apply-release]');
+  check(await page.locator('[data-release-dialog]').evaluate(d => d.open), 'the pop-up opens');
+  await page.fill('[data-release-form] [name=date]', '2026-12-05'); await page.fill('[data-release-form] [name=time]', '06:30');
+  await page.click('[data-release-form] [type=submit]'); await page.waitForTimeout(400);
+  const relSaved = await page.evaluate(() => window.FAKE.ops.filter(o => o[0] === 'update' && o[1] === 'races').map(o => o[2]).at(-1));
+  check(/2026-12-04[ T]22:30:00/.test(JSON.stringify(relSaved)) && !(await page.locator('[data-release-dialog]').evaluate(d => d.open)), `applied and saved right away, in UTC (${JSON.stringify(relSaved)})`);
+  check(/Dec 5, 2026/.test(await page.locator('[data-release-text]').innerText()) && /Change release/.test(await page.locator('[data-apply-release]').innerText()), 'shows the release time');
+  // A new race: the pop-up fills the form; Create saves it.
+  await page.click('[data-create-schedule]');
+  check(/Not set/.test(await page.locator('[data-release-text]').innerText()), 'new race: not set');
+  await page.click('[data-apply-release]'); await page.fill('[data-release-form] [name=time]', '07:00'); await page.click('[data-release-form] [type=submit]'); await page.waitForTimeout(200);
+  check(!/Not set/.test(await page.locator('[data-release-text]').innerText()) && await page.locator('[data-schedule-dialog]').evaluate(d => d.open), 'new race: release filled in, form still open');
 };
