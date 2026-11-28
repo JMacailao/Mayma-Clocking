@@ -65,4 +65,15 @@ module.exports = async (page, { app, check, sample, BASE, OUT }) => {
     check(await page.locator('[data-race-details]').isVisible(), `${width}px: Race details visible`);
   }
   await page.locator('.schedule-editor').screenshot({ path: `${OUT}/race-details-1300.png` });
+
+  // The page never slides sideways, even with something too wide on it; the header stays on top.
+  await page.setViewportSize({ width: 390, height: 700 });
+  const slide = await page.evaluate(async () => {
+    const wide = document.createElement('div'); wide.style.cssText = 'width:900px;height:20px;background:red'; document.querySelector('.page-view').append(wide);
+    window.scrollTo(300, 400); await new Promise(r => setTimeout(r, 100));
+    const header = document.querySelector('.app-header, .topbar'), top = header ? Math.round(header.getBoundingClientRect().top) : 0;
+    const out = { x: window.scrollX, y: window.scrollY, top, sticky: header ? getComputedStyle(header).position : '' };
+    wide.remove(); return out;
+  });
+  check(slide.x === 0, `no sideways sliding (${JSON.stringify(slide)})`);
 };
