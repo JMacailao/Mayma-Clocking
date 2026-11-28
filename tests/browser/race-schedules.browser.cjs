@@ -55,7 +55,7 @@ module.exports = async (page, { open, check, sample, toast }) => {
   await page.click('[data-release-form] [type=submit]'); await page.waitForTimeout(400);
   const relSaved = await page.evaluate(() => window.FAKE.ops.filter(o => o[0] === 'update' && o[1] === 'races').map(o => o[2]).at(-1));
   check(/2026-12-04[ T]22:30:00/.test(JSON.stringify(relSaved)) && !(await page.locator('[data-release-dialog]').evaluate(d => d.open)), `applied and saved right away, in UTC (${JSON.stringify(relSaved)})`);
-  check(/Dec 5, 2026/.test(await page.locator('[data-release-text]').innerText()) && /Change release/.test(await page.locator('[data-apply-release]').innerText()), 'shows the release time');
+  check(/Dec 5, 2026/.test(await page.locator('[data-release-date]').innerText()) && /6:30/.test(await page.locator('[data-release-time]').innerText()) && /Change release/.test(await page.locator('[data-apply-release]').getAttribute('aria-label')), 'shows the release date and time');
   // A new race: the pop-up fills the form; Create saves it.
   await page.click('[data-create-schedule]');
   check(/Not set/.test(await page.locator('[data-release-text]').innerText()), 'new race: not set');
