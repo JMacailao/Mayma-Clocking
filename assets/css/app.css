@@ -1891,3 +1891,21 @@ dialog{border-radius:16px}
 .member-dialog-close:hover{background:#ffffff33}
 @media (max-width:720px){.member-dialog{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0}}
 @media (max-width:720px){dialog.member-dialog:modal{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0;border-radius:0}}
+/* Public results: clock history (who clocked in, in order) */
+.clock-history{margin-top:16px;padding:16px;border:1px solid var(--line);border-radius:16px;background:#fff;box-shadow:var(--shadow)}
+.clock-history[hidden]{display:none}
+.clock-history-head{display:flex;align-items:center;gap:12px;margin-bottom:8px}
+.clock-history-head svg{width:40px;height:40px;padding:8px;border-radius:50%;background:#e8eef8;color:var(--green);flex:none}
+.clock-history-head h3{margin:0;font:700 16px/1.3 var(--font)}
+.clock-history-head p{margin:2px 0 0;color:var(--muted);font-size:13px}
+.clock-history-race{border-top:1px solid var(--line)}
+.clock-history-race>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:46px;font-weight:700;cursor:pointer}
+.clock-history-list{list-style:none;margin:0 0 8px;padding:0}
+.clock-history-list li{display:grid;grid-template-columns:28px minmax(86px,auto) minmax(0,1fr) auto;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #eef2f6}
+.clock-history-list li:last-child{border-bottom:0}
+.clock-history-list li.is-dq{opacity:.6}
+.ch-n{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:#eef3fb;color:var(--green);font-size:12px;font-weight:700}
+.ch-time,.ch-who{display:grid;line-height:1.3;min-width:0}
+.ch-time strong{font-variant-numeric:tabular-nums}
+.ch-time small,.ch-who small{color:var(--muted);font-size:12px}
+.ch-who strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

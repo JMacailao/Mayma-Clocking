@@ -62,4 +62,9 @@ module.exports = async (page, { open, check, OUT }) => {
   const oneRace = await page.locator('[data-public-results-table] th').allInnerTexts();
   check(!oneRace.some(h => /^race$/i.test(h.trim())) && /^rank$/i.test(oneRace[0].trim()) && oneRace.some(h => /loft/i.test(h)), `one race: no Race column (${oneRace.join(' | ')})`);
   check(!/Batangas Derby/.test(await page.locator('[data-public-results-table] .public-cards').innerText()), 'one race: phone cards do not repeat the race name');
+
+  // Clock history: per race, in the order the birds were clocked in.
+  const history = await page.evaluate(() => [...document.querySelectorAll('.clock-history-race')].map(d => ({ race: d.querySelector('summary span').textContent, items: [...d.querySelectorAll('.clock-history-list li')].map(li => li.querySelector('.ch-who strong').textContent + ' ' + li.querySelector('.ch-time strong').textContent) })));
+  const derby = history.find(h => h.race === 'Batangas Derby');
+  check(derby?.items.length === 2 && /^BLUE LOFT 11:00:00/.test(derby.items[0]) && /^RED LOFT 11:05:00/.test(derby.items[1]), `clock history per race in order (${JSON.stringify(history)})`);
 };
