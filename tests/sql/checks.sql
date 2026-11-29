@@ -627,7 +627,7 @@ DO $$ DECLARE v_club bigint; v_old bigint; v_today bigint; BEGIN
 END $$;
 
 -- Members in several clubs: join request, approval with a Member ID, On / Off.
-DO $$ DECLARE v_member uuid; v_adminb uuid; v_clubb bigint; v_raceb bigint; v_req jsonb; v_ids bigint[]; v_failed boolean; v_msg text; BEGIN
+DO $$ DECLARE v_member uuid; v_adminb uuid; v_clubb bigint; v_clubc bigint; v_adminc uuid; v_raceb bigint; v_req jsonb; v_ids bigint[]; v_failed boolean; v_msg text; BEGIN
   INSERT INTO public.clubs (name) VALUES ('Club B') RETURNING id INTO v_clubb;
   INSERT INTO auth.users (email) VALUES ('adminb@users.mayma.invalid') RETURNING id INTO v_adminb;
   INSERT INTO public.app_profiles (id, role, username, club_id, is_active) VALUES (v_adminb, 'admin', 'adminb', v_clubb, true);
@@ -661,6 +661,33 @@ DO $$ DECLARE v_member uuid; v_adminb uuid; v_clubb bigint; v_raceb bigint; v_re
   v_msg := NULL; BEGIN PERFORM public.submit_member_clock(v_raceb, '000000'); EXCEPTION WHEN others THEN v_msg := SQLERRM; END;
   ASSERT v_msg LIKE '%switched off in Settings%', 'Off: clocking refused (' || coalesce(v_msg, 'no error') || ')';
   PERFORM public.member_set_club_on(v_clubb, true);
+  -- The first club Off: the member's own records stay readable (Settings keeps working).
+  PERFORM public.member_set_club_on((SELECT club_id FROM public.members WHERE member_no = '161'), false);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  ASSERT (SELECT count(*) FROM public.members WHERE member_no = '161') = 1, 'own first-club record still readable while Off';
+  ASSERT (SELECT count(*) FROM public.clubs WHERE id = (SELECT club_id FROM public.members WHERE member_no = '161')) = 1, 'own club name still readable while Off';
+  EXECUTE 'RESET ROLE';
+  -- At least one club stays On.
+  v_failed := false; BEGIN PERFORM public.member_set_club_on(v_clubb, false); EXCEPTION WHEN invalid_parameter_value THEN v_failed := true; END;
+  ASSERT v_failed, 'the last club On cannot be switched Off';
+  PERFORM public.member_set_club_on((SELECT club_id FROM public.members WHERE member_no = '161'), true);
+  -- Season standings: the member can choose Club B.
+  ASSERT (public.season_standings(NULL, v_clubb)->>'club_id')::bigint = v_clubb AND jsonb_array_length(public.season_standings(NULL, NULL)->'clubs') = 2, 'standings for either club';
+  ASSERT (public.season_standings(NULL, 999999)->>'club_id')::bigint <> 999999, 'not for a club the member is not in';
+  -- A different loft: its location goes with the request and onto the new member record.
+  INSERT INTO public.clubs (name) VALUES ('Club C') RETURNING id INTO v_clubc;
+  v_failed := false; BEGIN PERFORM public.member_join_club(v_clubc, 'Lipa Loft', '', 13.94, NULL); EXCEPTION WHEN invalid_parameter_value THEN v_failed := true; END;
+  ASSERT v_failed, 'latitude without longitude is refused';
+  PERFORM public.member_join_club(v_clubc, 'Lipa Loft', '', 13.9411, 121.1631);
+  INSERT INTO auth.users (email) VALUES ('adminc@users.mayma.invalid') RETURNING id INTO v_adminc;
+  INSERT INTO public.app_profiles (id, role, username, club_id, is_active) VALUES (v_adminc, 'admin', 'adminc', v_clubc, true);
+  PERFORM set_config('request.jwt.claim.sub', v_adminc::text, true);
+  v_req := public.admin_join_requests();
+  ASSERT (v_req->'requests'->0->>'same_loft')::boolean = false AND (v_req->'requests'->0->>'latitude')::numeric = 13.9411, 'admin sees the different loft: ' || v_req::text;
+  PERFORM public.admin_decide_join_requests(ARRAY[(v_req->'requests'->0->>'id')::bigint], true, ARRAY['1']);
+  ASSERT EXISTS (SELECT 1 FROM public.members WHERE club_id = v_clubc AND latitude = 13.9411 AND longitude = 121.1631), 'new member record at the new loft';
+  -- Notifications for clocks in another club reach the member's login.
+  ASSERT public._member_link_user((SELECT id FROM public.members WHERE club_id = v_clubb AND member_no = '101')) = v_member, 'second-club record leads to the login';
   PERFORM set_config('request.jwt.claim.sub', '', true);
 END $$;
 

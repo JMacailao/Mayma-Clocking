@@ -153,17 +153,34 @@ REVOKE ALL ON FUNCTION public.telegram_link_by_code(text, bigint), public.telegr
 GRANT EXECUTE ON FUNCTION public.telegram_link_by_code(text, bigint), public.telegram_unlink_chat(bigint),
   public.telegram_take_message(bigint), public.telegram_mark_sent(bigint, text) TO service_role;
 
+-- The login of a member record in another club (member-clubs.sql), or null.
+CREATE OR REPLACE FUNCTION public._member_link_user(p_member_id bigint)
+RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v uuid;
+BEGIN
+  IF to_regclass('public.member_links') IS NULL THEN RETURN NULL; END IF;
+  EXECUTE 'SELECT user_id FROM public.member_links WHERE member_id = $1' INTO v USING p_member_id;
+  RETURN v;
+END;
+$$;
+REVOKE ALL ON FUNCTION public._member_link_user(bigint) FROM PUBLIC, anon, authenticated;
+
 -- ---- A clock is saved: message the owner (if they own a reader and connected Telegram)
 CREATE OR REPLACE FUNCTION public._telegram_on_clock()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
   e public.race_entries%ROWTYPE; r public.races%ROWTYPE; m public.members%ROWTYPE; s public.telegram_settings%ROWTYPE;
-  v_seconds numeric; v_text text; v_id bigint; v_how text;
+  v_seconds numeric; v_text text; v_id bigint; v_how text; v_home bigint;
 BEGIN
   SELECT * INTO e FROM public.race_entries WHERE id = NEW.race_entry_id;
   IF NOT FOUND THEN RETURN NULL; END IF;
   SELECT * INTO m FROM public.members WHERE id = e.member_id;
-  IF m.telegram_chat_id IS NULL OR NOT public._member_owns_reader(m.id) THEN RETURN NULL; END IF;
+  -- A member in several clubs connects Telegram (and owns readers) on their first club's record.
+  SELECT p.member_id INTO v_home FROM public.app_profiles AS p WHERE p.id = public._member_link_user(m.id) AND p.member_id <> m.id;
+  IF m.telegram_chat_id IS NULL AND v_home IS NOT NULL THEN
+    SELECT h.telegram_chat_id INTO m.telegram_chat_id FROM public.members AS h WHERE h.id = v_home;
+  END IF;
+  IF m.telegram_chat_id IS NULL OR NOT (public._member_owns_reader(m.id) OR (v_home IS NOT NULL AND public._member_owns_reader(v_home))) THEN RETURN NULL; END IF;
   SELECT * INTO r FROM public.races WHERE id = e.race_id;
   v_seconds := CASE WHEN r.release_at_utc IS NOT NULL AND NEW.received_at_utc > r.release_at_utc THEN extract(epoch FROM NEW.received_at_utc - r.release_at_utc) END;
   v_how := CASE WHEN NEW.source = 'barcode' THEN 'Sticker' WHEN NEW.source = 'admin_manual' THEN 'Club'

@@ -5,7 +5,7 @@ module.exports = async (page, { open, check, sample, toast }) => {
   await open('/repo/pages/member/settings/page.js', sample + `F.identity={profile:{role:'member',member_id:8,username:'ana',club_id:1}};
     F.rpc.member_my_clubs={clubs:[{club_id:1,club_name:'JMB Club',member_id:8,member_no:'M-02',loft_name:'Sea Loft',is_on:true,is_first:true},{club_id:2,club_name:'Lipa Flyers',member_id:30,member_no:'101',loft_name:'Sea Loft',is_on:true,is_first:false}],requests:[{id:5,club_id:3,club_name:'Batangas Club',status:'pending',created_at:'2026-11-28T01:00:00Z'}]};
     F.rpc.public_result_clubs=[{club_id:1,club_name:'JMB Club'},{club_id:2,club_name:'Lipa Flyers'},{club_id:3,club_name:'Batangas Club'},{club_id:4,club_name:'Quezon Racers'}];
-    F.rpc.member_set_club_on=null;F.rpc.member_join_club=null;F.rpc.member_cancel_join=null;F.rpc.telegram_status={};`);
+    F.rpc.member_set_club_on=a=>{F.rpc.member_my_clubs.clubs.find(c=>c.club_id===a.p_club_id).is_on=a.p_on;return null;};F.rpc.member_join_club=null;F.rpc.member_cancel_join=null;F.rpc.telegram_status={};`);
   await page.waitForSelector('[data-my-clubs]:not([hidden])', { timeout: 5000 }).catch(() => {});
   const text = await page.locator('[data-my-clubs]').innerText().catch(() => '');
   check(/JMB Club/.test(text) && /Lipa Flyers/.test(text) && /Member ID 101/.test(text) && /Waiting for the club to approve/.test(text), `My clubs lists clubs and the waiting request (${text.replace(/\s+/g, ' ').slice(0, 160)})`);
@@ -16,19 +16,32 @@ module.exports = async (page, { open, check, sample, toast }) => {
   await page.click('.my-clubs-join > summary');
   await page.selectOption('[data-join-form] [name=club_id]', '4'); await page.click('[data-join-form] [type=submit]'); await page.waitForTimeout(300);
   const join = (await rpcs('member_join_club'))[0];
-  check(join?.p_club_id === 4 && join.p_loft_name === 'Sea Loft', `join request sent with the loft name (${JSON.stringify(join)})`);
+  check(join?.p_club_id === 4 && join.p_loft_name === 'Sea Loft' && !('p_latitude' in join), `join request sent with the loft name, same loft (${JSON.stringify(join)})`);
+  check(await page.locator('[data-club-on="1"]').isDisabled(), 'the last club On cannot be switched Off');
+  // A different loft: its location is needed and sent.
+  await page.click('.my-clubs-join > summary').catch(() => {});
+  await page.selectOption('[data-join-form] [name=club_id]', '4');
+  await page.uncheck('[data-join-form] [name=same_loft]');
+  check(await page.locator('[data-loft-location]').isVisible(), 'different loft: asks for its location');
+  await page.click('[data-join-form] [type=submit]'); await page.waitForTimeout(200);
+  check((await rpcs('member_join_club')).length === 1 && /new loft/.test(await toast()), 'refused without the location');
+  await page.fill('[data-join-form] [name=latitude]', '13.9411'); await page.fill('[data-join-form] [name=longitude]', '121.1631');
+  await page.click('[data-join-form] [type=submit]'); await page.waitForTimeout(300);
+  const join2 = (await rpcs('member_join_club')).at(-1);
+  check(join2?.p_latitude === 13.9411 && join2.p_longitude === 121.1631, `sent with the new loft's location (${JSON.stringify(join2)})`);
   await page.click('[data-cancel-join="5"]'); await page.waitForTimeout(300);
   check((await rpcs('member_cancel_join'))[0]?.p_request_id === 5, 'a waiting request can be cancelled');
 
   // Club admin: Join requests.
   await open('/repo/pages/admin/members/page.js', sample + `F.tables.members.forEach(m=>{m.latitude=14;m.longitude=121;});
-    F.rpc.admin_join_requests={next_member_no:51,requests:[{id:11,loft_name:'Hill Loft',full_name:'Ben Reyes',phone:'0917',clubs:'Lipa Flyers',created_at:'2026-11-28T01:00:00Z'},{id:12,loft_name:'Sky Loft',full_name:'Carla Cruz',phone:null,clubs:'Quezon Racers',created_at:'2026-11-28T02:00:00Z',message:'Hello'},{id:13,loft_name:'Sun Loft',full_name:'Dan Lim',clubs:'Lipa Flyers',created_at:'2026-11-28T03:00:00Z'}]};
+    F.rpc.admin_join_requests={next_member_no:51,requests:[{id:11,loft_name:'Hill Loft',full_name:'Ben Reyes',phone:'0917',clubs:'Lipa Flyers',created_at:'2026-11-28T01:00:00Z',same_loft:false,latitude:13.9411,longitude:121.1631},{id:12,loft_name:'Sky Loft',full_name:'Carla Cruz',phone:null,clubs:'Quezon Racers',created_at:'2026-11-28T02:00:00Z',message:'Hello'},{id:13,loft_name:'Sun Loft',full_name:'Dan Lim',clubs:'Lipa Flyers',created_at:'2026-11-28T03:00:00Z'}]};
     F.rpc.admin_decide_join_requests=a=>({done:a.p_ids.length});`);
   await page.waitForFunction(() => document.querySelector('[data-requests-badge]')?.textContent === '3', null, { timeout: 5000 }).catch(() => {});
   check(await page.locator('[data-requests-badge]').innerText() === '3' && !(await page.locator('[data-member-pane="list"]').isHidden()), 'Members tab first; Member requests tab shows 3');
   await page.click('[data-member-tab="requests"]');
   check(await page.locator('[data-member-pane="list"]').isHidden() && await page.locator('[data-join-requests]').isVisible(), 'Member requests tab opens the requests');
   check(await page.locator('.join-list > li').count() === 3 && JSON.stringify(await page.locator('[data-join-no]').evaluateAll(l => l.map(i => i.value))) === '["51","52","53"]', 'requests listed with the next Member IDs');
+  check(/Different loft:.*N 13°56'27\.96/.test(await page.locator('[data-join-row="11"]').innerText()), 'admin sees the different loft location');
   check(await page.locator('[data-join-approve]').isDisabled(), 'nothing selected: Approve disabled');
   await page.check('[data-join-all]');
   check(/Approve 3/.test(await page.locator('[data-join-approve]').innerText()) && (await page.locator('[data-join-pick]:checked').count()) === 3, 'Select all ticks every request');
