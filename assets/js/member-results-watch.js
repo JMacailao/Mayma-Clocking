@@ -1,3 +1,4 @@
+import { myMemberIds, labelRacesWithClub } from './member-clubs.js';
 // Members: a pop-up with the result whenever one of their pigeons is clocked,
 // whichever way (loft RFID reader, phone, sticker or the club). Checks every
 // 15 seconds while the app is open, and on opening the app shows clocks from
@@ -48,7 +49,7 @@ export function watchMemberReceipts(memberId){
     // Hidden tab: keep checking only when the phone can show a notification.
     if(busy||(document.hidden&&notifyPermission()!=='granted'))return;busy=true;
     try{
-      const {data:entries,error}=await supabase.from('race_entries').select('*').eq('member_id',memberId);
+      const {data:entries,error}=await supabase.from('race_entries').select('*').in('member_id',await myMemberIds({profile:{member_id:memberId}}));
       if(error||!entries?.length)return;
       const {data:clocks}=await supabase.from('clock_events').select('*').in('race_entry_id',entries.map(entry=>entry.id));
       const fresh=(clocks||[]).filter(clock=>!seen.has(clock.id)&&Date.now()-new Date(clock.created_at||asUtc(clock.received_at_utc))<RECENT_MS);

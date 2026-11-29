@@ -626,4 +626,42 @@ DO $$ DECLARE v_club bigint; v_old bigint; v_today bigint; BEGIN
   END IF;
 END $$;
 
+-- Members in several clubs: join request, approval with a Member ID, On / Off.
+DO $$ DECLARE v_member uuid; v_adminb uuid; v_clubb bigint; v_raceb bigint; v_req jsonb; v_ids bigint[]; v_failed boolean; v_msg text; BEGIN
+  INSERT INTO public.clubs (name) VALUES ('Club B') RETURNING id INTO v_clubb;
+  INSERT INTO auth.users (email) VALUES ('adminb@users.mayma.invalid') RETURNING id INTO v_adminb;
+  INSERT INTO public.app_profiles (id, role, username, club_id, is_active) VALUES (v_adminb, 'admin', 'adminb', v_clubb, true);
+  INSERT INTO public.members (member_no, full_name, loft_name, latitude, longitude, club_id) VALUES ('100', 'B member', 'B loft', 13, 121, v_clubb);
+  INSERT INTO public.races (name, release_location, release_latitude, release_longitude, club_id, open_date, end_date, status, release_at_utc)
+    VALUES ('B race', 'Point', 13, 121, v_clubb, current_date, current_date + 3, 'open', (now() AT TIME ZONE 'UTC') - interval '1 hour') RETURNING id INTO v_raceb;
+  SELECT p.id INTO v_member FROM public.app_profiles p JOIN public.members m ON m.id = p.member_id WHERE m.member_no = '161';
+  PERFORM set_config('request.jwt.claim.sub', v_member::text, true);
+  ASSERT NOT (v_clubb = ANY(public.current_member_club_ids())) AND public.member_id_in_race(v_raceb) IS NULL, 'not a member of Club B yet';
+  PERFORM public.member_join_club(v_clubb, 'Sky Loft B', 'Hello');
+  ASSERT jsonb_array_length(public.member_my_clubs()->'requests') = 1, 'the request is waiting';
+  v_failed := false; BEGIN PERFORM public.member_join_club(v_clubb, 'Sky Loft B'); EXCEPTION WHEN invalid_parameter_value THEN v_failed := true; END;
+  ASSERT v_failed, 'one request per club';
+  v_failed := false; BEGIN PERFORM public.admin_join_requests(); EXCEPTION WHEN insufficient_privilege THEN v_failed := true; END;
+  ASSERT v_failed, 'members cannot see join requests';
+  PERFORM set_config('request.jwt.claim.sub', v_adminb::text, true);
+  v_req := public.admin_join_requests();
+  ASSERT jsonb_array_length(v_req->'requests') = 1 AND (v_req->>'next_member_no')::int = 101, 'admin sees the request and the next Member ID: ' || v_req::text;
+  SELECT array_agg((r->>'id')::bigint) INTO v_ids FROM jsonb_array_elements(v_req->'requests') r;
+  v_failed := false; BEGIN PERFORM public.admin_decide_join_requests(v_ids, true, ARRAY['100']); EXCEPTION WHEN unique_violation THEN v_failed := true; END;
+  ASSERT v_failed, 'a used Member ID is refused';
+  ASSERT (public.admin_decide_join_requests(v_ids, true, ARRAY['101'])->>'done')::int = 1, 'approved';
+  ASSERT EXISTS (SELECT 1 FROM public.members WHERE club_id = v_clubb AND member_no = '101' AND loft_name = 'Sky Loft B'), 'member record made in Club B';
+  PERFORM set_config('request.jwt.claim.sub', v_member::text, true);
+  ASSERT jsonb_array_length(public.member_my_clubs()->'clubs') = 2, 'two clubs in My clubs';
+  ASSERT v_clubb = ANY(public.current_member_club_ids()) AND public.member_id_in_race(v_raceb) IS NOT NULL, 'Club B is On: its races are open to the member';
+  BEGIN PERFORM public.submit_member_clock(v_raceb, '000000'); EXCEPTION WHEN others THEN v_msg := SQLERRM; END;
+  ASSERT coalesce(v_msg, '') NOT LIKE '%not a member of this race%', 'On: clocking passes the club check (' || coalesce(v_msg, 'ok') || ')';
+  PERFORM public.member_set_club_on(v_clubb, false);
+  ASSERT NOT (v_clubb = ANY(public.current_member_club_ids())) AND public.member_id_in_race(v_raceb) IS NULL, 'Off: Club B hidden';
+  v_msg := NULL; BEGIN PERFORM public.submit_member_clock(v_raceb, '000000'); EXCEPTION WHEN others THEN v_msg := SQLERRM; END;
+  ASSERT v_msg LIKE '%switched off in Settings%', 'Off: clocking refused (' || coalesce(v_msg, 'no error') || ')';
+  PERFORM public.member_set_club_on(v_clubb, true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+END $$;
+
 SELECT 'All database checks passed.' AS result;

@@ -27,6 +27,7 @@ const PARTS=[
   ['race-day','Race day: change history, setup checks'],
   ['realtime','Instant result pop-ups (live updates)'],
   ['race-auto-close','Races close by themselves after the end date'],
+  ['member-clubs','Members in more than one club'],
   ['billing','Billing: birds encoded, bills, invoices']
 ];
 

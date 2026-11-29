@@ -1909,3 +1909,34 @@ dialog{border-radius:16px}
 .ch-time strong{font-variant-numeric:tabular-nums}
 .ch-time small,.ch-who small{color:var(--muted);font-size:12px}
 .ch-who strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Member Settings → My clubs */
+.my-clubs{list-style:none;margin:8px 0 0;padding:0}
+.my-clubs>li{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:58px;padding:10px 0;border-bottom:1px solid var(--line)}
+.my-clubs>li>div{display:grid;gap:2px;min-width:0}
+.my-clubs>li.is-off strong{color:var(--muted)}
+.my-clubs-sub{margin:16px 0 0;font-size:14px}
+.my-club-switch{display:inline-flex;align-items:center;gap:10px;min-height:44px;font-weight:700;cursor:pointer}
+.my-club-switch input{appearance:none;-webkit-appearance:none;position:relative;width:48px;height:28px;margin:0;border-radius:999px;background:#cbd5e1;cursor:pointer;transition:background .15s}
+.my-club-switch input::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0003;transition:transform .15s}
+.my-club-switch input:checked{background:#16a34a}
+.my-club-switch input:checked::after{transform:translateX(20px)}
+.my-club-switch input:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.my-clubs-join{margin-top:14px}
+.my-clubs-join>summary{list-style:none;width:max-content}
+.my-clubs-join>summary::-webkit-details-marker{display:none}
+.my-clubs-join[open]>summary{margin-bottom:12px}
+.my-clubs-join[hidden]{display:none}
+/* Members & lofts → Join requests */
+.join-requests-panel[hidden]{display:none}
+.join-head h3{margin:0}.join-head p{margin:2px 0 0}
+.join-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:6px}
+.join-all{display:inline-flex;align-items:center;gap:8px;min-height:44px;margin-right:auto;font-weight:700;cursor:pointer}
+.join-all input,.join-pick input{width:20px;height:20px;accent-color:var(--green)}
+.join-list{list-style:none;margin:0;padding:0}
+.join-list>li{display:grid;grid-template-columns:32px minmax(0,1fr) 130px auto;align-items:center;gap:8px 14px;padding:12px 0;border-top:1px solid var(--line)}
+.join-pick{display:grid;place-items:center;min-height:44px;cursor:pointer}
+.join-who{display:grid;gap:2px;min-width:0}
+.join-msg{font-style:italic}
+.join-no{margin:0}
+.join-actions{display:flex;gap:4px}
+@media (max-width:720px){.join-list>li{grid-template-columns:32px minmax(0,1fr)}.join-no,.join-actions{grid-column:2}.join-bar .button{flex:1 1 40%}}

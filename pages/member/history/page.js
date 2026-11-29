@@ -1,3 +1,4 @@
+import { myMemberIds, labelRacesWithClub } from '../../../assets/js/member-clubs.js';
 import { supabase, escapeHTML, formatDate, stateTag, tableRows, ringLabel, formatDateSeconds } from '../../../assets/js/shared.js';
 import { clockVideos, addClockVideo, playClockVideo } from '../../../assets/js/clock-video.js';
 
@@ -7,7 +8,7 @@ const phDay=value=>{if(!value)return '';const text=String(value).replace(' ','T'
 
 export async function render(view,identity) {
  const memberId=identity.profile.member_id;if(!memberId)throw new Error('This account is missing its member record.');
- const [{data:entries,error:a},{data:clocks,error:b},{data:races,error:c}]=await Promise.all([supabase.from('race_entries').select('*').eq('member_id',memberId),supabase.from('clock_events').select('*').order('received_at_utc',{ascending:false}).limit(500),supabase.from('races').select('id,name')]);if(a||b||c)throw a||b||c;
+ const [{data:entries,error:a},{data:clocks,error:b},{data:races,error:c}]=await Promise.all([supabase.from('race_entries').select('*').in('member_id',await myMemberIds(identity)),supabase.from('clock_events').select('*').order('received_at_utc',{ascending:false}).limit(500),supabase.from('races').select('id,name,club_id')]);if(a||b||c)throw a||b||c;await labelRacesWithClub(races);
  const ids=new Set(entries.map(e=>e.id));const history=clocks.filter(c=>ids.has(c.race_entry_id)).map(c=>({...c,entry:entries.find(e=>e.id===c.race_entry_id),race:races.find(r=>r.id===entries.find(e=>e.id===c.race_entry_id)?.race_id)}));
  const videos=await clockVideos(history.map(c=>c.id));
  view.innerHTML=`<div class="split-heading"><div><h2>Clocking history</h2></div></div><section class="panel"><form class="history-filter" data-history-filter><label class="field"><span>From</span><input type="date" name="from"></label><label class="field"><span>To</span><input type="date" name="to"></label><button class="button secondary" type="button" data-history-all>All dates</button><span class="small history-count" data-history-count role="status"></span></form><div data-history-list></div></section>`;
@@ -29,7 +30,8 @@ export async function render(view,identity) {
  form.addEventListener('input',draw);
  form.addEventListener('submit',event=>event.preventDefault());
  // Short video of a clocking: add one (camera or library), play it, or replace it.
- const target=clockId=>({clockId,clubId:identity.profile.club_id,memberId});
+ // The clocking's own club and member record (members may race in several clubs).
+ const target=clockId=>{const h=history.find(x=>x.id===clockId);return {clockId,clubId:h?.race?.club_id??identity.profile.club_id,memberId:h?.entry?.member_id??memberId};};
  function bindVideoButtons(){
  view.querySelectorAll('[data-add-video]').forEach(button=>button.onclick=async()=>{if(await addClockVideo(button,target(Number(button.dataset.addVideo))))await render(view,identity);});
  view.querySelectorAll('[data-play-video]').forEach(button=>button.onclick=()=>{const r=history.find(item=>item.id===Number(button.dataset.playVideo));playClockVideo(videos.get(r.id),r.entry?ringLabel(r.entry.pigeon_ring,r.entry.remarks):'Clocking video');});

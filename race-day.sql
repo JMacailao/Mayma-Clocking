@@ -115,6 +115,7 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
     'race-day', to_regclass('public.audit_log') IS NOT NULL,
     'realtime', EXISTS (SELECT 1 FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'clock_events'),
     'race-auto-close', to_regprocedure('public.close_ended_races()') IS NOT NULL,
+    'member-clubs', to_regclass('public.member_links') IS NOT NULL,
     'billing', to_regclass('public.club_bills') IS NOT NULL
   );
 $$;
