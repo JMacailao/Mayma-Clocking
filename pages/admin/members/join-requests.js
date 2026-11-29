@@ -3,14 +3,17 @@
 // together; Member IDs are filled in with the next free numbers (member-clubs.sql).
 import { supabase, escapeHTML, message, authError, formatDate } from '../../../assets/js/shared.js';
 
-export async function mountJoinRequests(panel, { onApproved = () => {} } = {}) {
+export async function mountJoinRequests(panel, { onApproved = () => {}, onCount = () => {} } = {}) {
   if (!panel) return;
   const { data, error } = await supabase.rpc('admin_join_requests');
   const list = error ? [] : (data?.requests || []);
-  panel.hidden = !list.length;
-  if (!list.length) { panel.innerHTML = ''; return; }
+  onCount(list.length);
+  if (!list.length) {
+    panel.innerHTML = `<div class="panel-heading"><div class="join-head"><h3>Member requests</h3><p class="small">Members of other clubs who want to race with your club appear here.</p></div></div><p class="join-empty">${error ? 'Member requests are not set up yet. Run avilonx-update.sql.' : 'No requests right now.'}</p>`;
+    return;
+  }
   let next = Number(data.next_member_no) || 1;
-  panel.innerHTML = `<div class="panel-heading"><div class="join-head"><h3>Join requests</h3><p class="small">Members of other clubs who want to race with your club.</p></div><span class="count-pill">${list.length} waiting</span></div>
+  panel.innerHTML = `<div class="panel-heading"><div class="join-head"><h3>Member requests</h3><p class="small">Members of other clubs who want to race with your club.</p></div><span class="count-pill">${list.length} waiting</span></div>
     <div class="join-bar"><label class="join-all"><input type="checkbox" data-join-all> Select all</label>
       <button class="button primary" type="button" data-join-approve disabled>Approve selected</button>
       <button class="button secondary" type="button" data-join-decline disabled>Decline selected</button></div>
@@ -41,7 +44,7 @@ export async function mountJoinRequests(panel, { onApproved = () => {} } = {}) {
     if (decideError) { message(authError(decideError), 'error'); return; }
     message(`${result?.done ?? ids.length} request${(result?.done ?? ids.length) === 1 ? '' : 's'} ${approve ? 'approved: they are now members of your club' : 'declined'}.`, 'success');
     if (approve) onApproved();
-    mountJoinRequests(panel, { onApproved });
+    mountJoinRequests(panel, { onApproved, onCount });
   };
   approveBtn.onclick = () => decide(chosen(), true);
   declineBtn.onclick = () => decide(chosen(), false);
