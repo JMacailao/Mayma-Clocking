@@ -25,11 +25,21 @@ export function render(view) {
     <div class="my-coords-result" data-coords-result hidden>
       <dl class="my-coords-values"><div><dt>Latitude</dt><dd data-coords-lat></dd></div><div><dt>Longitude</dt><dd data-coords-lng></dd></div></dl>
       <p class="small my-coords-extra" data-coords-extra></p>
+      <div class="my-coords-map"><iframe data-coords-map title="Map of your location" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>
+        <div class="my-coords-map-type" role="group" aria-label="Map type"><button type="button" data-map-type="k" aria-pressed="true">Satellite</button><button type="button" data-map-type="m" aria-pressed="false">Map</button></div></div>
       <div class="form-actions"><button class="button secondary" type="button" data-copy-coords>Copy</button><a class="button secondary" data-map-coords target="_blank" rel="noopener">Open in Google Maps</a></div>
     </div>
   </section>`;
   const button = view.querySelector('[data-get-coords]'), status = view.querySelector('[data-coords-status]'), result = view.querySelector('[data-coords-result]');
-  let text = '';
+  let text = '', spot = '', mapType = 'k';
+  // Google Maps with a pin on the spot (satellite by default, to see the loft).
+  const frame = view.querySelector('[data-coords-map]');
+  const showMap = () => { if (spot) frame.src = `https://maps.google.com/maps?q=${encodeURIComponent(spot)}&t=${mapType}&z=19&hl=en&output=embed`; };
+  view.querySelectorAll('[data-map-type]').forEach(choice => choice.onclick = () => {
+    mapType = choice.dataset.mapType;
+    view.querySelectorAll('[data-map-type]').forEach(other => other.setAttribute('aria-pressed', String(other === choice)));
+    showMap();
+  });
   const say = (message, kind = '') => { status.textContent = message; status.className = `my-coords-status${kind ? ` is-${kind}` : ''}`; };
   button.onclick = () => {
     if (!('geolocation' in navigator)) { say('This browser cannot read the location. Use Chrome or Safari on your phone.', 'error'); return; }
@@ -43,6 +53,7 @@ export function render(view) {
       view.querySelector('[data-coords-lng]').textContent = lng;
       view.querySelector('[data-coords-extra]').innerHTML = `Decimal: ${escapeHTML(latitude.toFixed(6))}, ${escapeHTML(longitude.toFixed(6))}${Number.isFinite(accuracy) ? ` · accurate to about ${escapeHTML(String(Math.round(accuracy)))} m` : ''}`;
       view.querySelector('[data-map-coords]').href = `https://www.google.com/maps?q=${latitude.toFixed(7)},${longitude.toFixed(7)}`;
+      spot = `${latitude.toFixed(7)},${longitude.toFixed(7)}`; showMap();
       result.hidden = false; button.disabled = false; button.textContent = 'Get my coordinates again';
       say(accuracy > 50 ? 'Done. The phone is not very sure of the spot: go outdoors and try again for a better reading.' : 'Done.', accuracy > 50 ? 'warn' : 'ok');
     }, error => {
