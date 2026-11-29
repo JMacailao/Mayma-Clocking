@@ -11,6 +11,10 @@ module.exports = async (page, { open, check, BASE }) => {
   check(lat === "N 12°52'46.27" && lng === "E 121°26'54.00", `degrees, minutes, seconds with 2 decimals (${lat} ${lng})`);
   check(/about 8 m/.test(await page.locator('[data-coords-extra]').innerText()), 'shows the accuracy');
   check(/google\.com\/maps\?q=12\.879519/.test(await page.locator('[data-map-coords]').getAttribute('href')), 'opens the spot on Google Maps');
+  const mapSrc = () => page.locator('[data-coords-map]').getAttribute('src');
+  check(/maps\.google\.com\/maps\?q=12\.8795190%2C121\.4483330&t=k&z=19.*output=embed/.test(await mapSrc() || ''), `shows the spot on a satellite Google map (${await mapSrc()})`);
+  await page.click('[data-map-type="m"]');
+  check(/&t=m&/.test(await mapSrc() || '') && await page.locator('[data-map-type="m"]').getAttribute('aria-pressed') === 'true', 'Map / Satellite switch');
   const m = await page.evaluate(async () => { const c = await import('/repo/assets/js/my-coordinates.js'); return [c.dmsText(-33.8688, 'latitude'), c.dmsText(151.2093, 'longitude'), c.dmsText(14.99999999, 'latitude'), c.dmsText(null, 'latitude')]; });
   check(JSON.stringify(m) === JSON.stringify(["S 33°52'07.68", "E 151°12'33.48", "N 15°00'00.00", '—']), `south, west and rounding ${JSON.stringify(m)}`);
   // Location blocked.
