@@ -618,6 +618,12 @@ DO $$ DECLARE v_club bigint; v_old bigint; v_today bigint; BEGIN
   ASSERT public.close_ended_races() >= 1, 'an ended race is closed';
   ASSERT (SELECT status FROM public.races WHERE id = v_old) = 'closed', 'closed after its end date';
   ASSERT (SELECT status FROM public.races WHERE id = v_today) = 'open', 'still open on its end date';
+  UPDATE public.races SET end_time = ((now() AT TIME ZONE 'Asia/Manila') - interval '1 minute')::time WHERE id = v_today
+    AND ((now() AT TIME ZONE 'Asia/Manila') - interval '1 minute')::date = end_date;
+  IF FOUND THEN
+    PERFORM public.close_ended_races();
+    ASSERT (SELECT status FROM public.races WHERE id = v_today) = 'closed', 'closed at its end time';
+  END IF;
 END $$;
 
 SELECT 'All database checks passed.' AS result;

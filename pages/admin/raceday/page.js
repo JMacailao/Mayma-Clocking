@@ -6,7 +6,7 @@ const REFRESH_MS=15000;
 const asUtc=value=>value?new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(String(value))?String(value).replace(' ','T'):`${String(value).replace(' ','T')}Z`):null;
 const SHOW={verified:['Verified','is-verified'],waiting:['Waiting for show up','is-waiting'],disqualified:['Disqualified','is-disqualified'],not_needed:['No show up needed','is-not_needed'],rejected:['Rejected','is-rejected'],none:['Not clocked','is-none']};
 // End of the race's end date in Philippine time (UTC+8).
-const raceEnd=race=>race?.end_date?new Date(`${race.end_date}T23:59:59+08:00`):null;
+const raceEnd=race=>race?.end_date?new Date(`${race.end_date}T${race.end_time?String(race.end_time).slice(0,8).padEnd(8,':00'):'23:59:59'}+08:00`):null;
 const span=ms=>{if(!(ms>0))return '00:00:00';const s=Math.floor(ms/1000),d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return `${d?`${d}d `:''}${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;};
 
 // Race day: everything about one race on one screen, updating by itself, with

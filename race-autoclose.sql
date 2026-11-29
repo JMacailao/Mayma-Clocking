@@ -1,4 +1,5 @@
--- Races close by themselves after their end date (Philippine time), even when
+-- Races close by themselves at their end date and time (Philippine time; with
+-- no end time, at midnight after the end date), even when
 -- some pigeons were never clocked. Pigeons not clocked simply get no result;
 -- clocked pigeons that did not show up are disqualified as with a manual close.
 --
@@ -8,12 +9,16 @@
 -- * whenever someone opens AvilonX (the app calls it), so it also works without pg_cron.
 -- Safe to run again (part of avilonx-update.sql).
 
+-- Optional closing time on the end date (Philippine time); empty = midnight after the end date.
+ALTER TABLE public.races ADD COLUMN IF NOT EXISTS end_time time;
+
 CREATE OR REPLACE FUNCTION public.close_ended_races()
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE v_count integer;
 BEGIN
   UPDATE public.races SET status = 'closed'
-  WHERE status <> 'closed' AND end_date IS NOT NULL AND end_date < (now() AT TIME ZONE 'Asia/Manila')::date;
+  WHERE status <> 'closed' AND end_date IS NOT NULL
+    AND end_date + coalesce(end_time, time '23:59:59.999999') < (now() AT TIME ZONE 'Asia/Manila');
   GET DIAGNOSTICS v_count = ROW_COUNT;
   RETURN v_count;
 END;

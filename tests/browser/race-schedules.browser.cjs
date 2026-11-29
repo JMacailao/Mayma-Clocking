@@ -61,4 +61,10 @@ module.exports = async (page, { open, check, sample, toast }) => {
   check(/Not set/.test(await page.locator('[data-release-text]').innerText()), 'new race: not set');
   await page.click('[data-apply-release]'); await page.fill('[data-release-form] [name=time]', '07:00'); await page.click('[data-release-form] [type=submit]'); await page.waitForTimeout(200);
   check(!/Not set/.test(await page.locator('[data-release-text]').innerText()) && await page.locator('[data-schedule-dialog]').evaluate(d => d.open), 'new race: release filled in, form still open');
+
+  // End time: saved with the schedule.
+  await open('/repo/pages/admin/races/page.js', sample + `F.tables.race_points=[{id:1,location:'Batangas',latitude:13,longitude:121}];`);
+  await page.click('[data-race-row="5"]').catch(() => {});
+  await page.fill('[name=end_time]', '18:30'); await page.click('[data-save-schedule]'); await page.waitForTimeout(300);
+  check(String((await lastUpdate()).end_time).startsWith('18:30'), `end time saved (${JSON.stringify(await lastUpdate())})`);
 };
