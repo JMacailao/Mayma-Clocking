@@ -13,5 +13,6 @@ module.exports = async (page, { open, check, sample, OUT }) => {
   check(sent?.p_code === '4827 1936', `sends only the code (${JSON.stringify(sent)})`);
   const receipt = await page.locator('[data-receipt-list]').innerText().catch(() => '');
   check(/Batangas Derby/.test(receipt) && /Club\s+JMB Club/.test(receipt), `receipt shows race and club (${receipt.replace(/\s+/g, ' ').slice(0, 120)})`);
+  await page.keyboard.press('Escape');
   await page.locator('#member-clock-form').screenshot({ path: `${OUT}/sticker-no-race.png` });
 };
