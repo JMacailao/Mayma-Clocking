@@ -608,4 +608,16 @@ DO $$ DECLARE v_admin uuid; v_club bigint; v_race bigint; v_entry bigint; v_fail
   PERFORM set_config('request.jwt.claim.sub', '', true);
 END $$;
 
+-- Races close by themselves after their end date (even with pigeons not clocked).
+DO $$ DECLARE v_club bigint; v_old bigint; v_today bigint; BEGIN
+  SELECT id INTO v_club FROM public.clubs ORDER BY id LIMIT 1;
+  INSERT INTO public.races (name, release_location, release_latitude, release_longitude, club_id, open_date, end_date, status, release_at_utc)
+    VALUES ('Ended race', 'Point', 13, 121, v_club, current_date - 3, current_date - 2, 'open', (now() AT TIME ZONE 'UTC') - interval '3 days') RETURNING id INTO v_old;
+  INSERT INTO public.races (name, release_location, release_latitude, release_longitude, club_id, open_date, end_date, status, release_at_utc)
+    VALUES ('Ends today', 'Point', 13, 121, v_club, (now() AT TIME ZONE 'Asia/Manila')::date, (now() AT TIME ZONE 'Asia/Manila')::date, 'open', now() AT TIME ZONE 'UTC') RETURNING id INTO v_today;
+  ASSERT public.close_ended_races() >= 1, 'an ended race is closed';
+  ASSERT (SELECT status FROM public.races WHERE id = v_old) = 'closed', 'closed after its end date';
+  ASSERT (SELECT status FROM public.races WHERE id = v_today) = 'open', 'still open on its end date';
+END $$;
+
 SELECT 'All database checks passed.' AS result;

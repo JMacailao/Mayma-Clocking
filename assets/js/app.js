@@ -148,6 +148,8 @@ async function main(){
   if(identity.profile?.role!=='superadmin')watchDevice(async()=>{try{await signOutUser();}catch{/* already signed out */}location.replace(`${url('pages/login/index.html')}?signedout=device`);});
   // Club admin and staff: a closed club shows only the lock screen; warnings pop up.
   if(['admin','staff'].includes(identity.profile?.role)&&await watchClubAccount(async()=>{try{await signOutUser();}catch{/* already signed out */}location.replace(url('pages/login/index.html'));}))return;
+  // Races past their end date are closed (also every 5 minutes on the server when pg_cron is on).
+  await Promise.race([supabase.rpc('close_ended_races').then(()=>{},()=>{}),new Promise(resolve=>setTimeout(resolve,1500))]);
   // 15 minutes without any action: signed out (all roles).
   watchIdle(async()=>{try{await signOutUser();}catch{/* already signed out */}location.replace(`${url('pages/login/index.html')}?signedout=idle`);});
   await navigateRoute(routeFor(location.href),{push:false,identity});
