@@ -14,9 +14,10 @@ export async function entriesPage(view,setPageCleanup=()=>{}) {
   let remarkOptions=[];
   try{const {data:options,error:remarkError}=await supabase.from('entry_remark_options').select('label').eq('is_active',true).order('sort_order').order('label');if(!remarkError)remarkOptions=(options||[]).map(option=>option.label);}catch{/* entry-remarks.sql not run yet */}
   // Bonded birds (Bird bonding). When bonding is set up, entries must use one of them.
-  let birds=null,birdPhotos=new Map();
-  try{const {data:bonded,error:birdError}=await supabase.from('pigeons').select('*').order('ring_number');if(!birdError){birds=bonded||[];birdPhotos=await birdPhotoUrls(birds.filter(bird=>bird.status==='active').map(bird=>bird.photo_path));}}catch{/* bird-bonding.sql not run yet */}
-  const birdById=new Map((birds||[]).map(bird=>[bird.id,bird]));
+  // birds: the bonded birds while the chosen race has "Bonded birds only" ticked, else null.
+  let bondedBirds=null,birds=null,birdPhotos=new Map();
+  try{const {data:bonded,error:birdError}=await supabase.from('pigeons').select('*').order('ring_number');if(!birdError){bondedBirds=birds=bonded||[];birdPhotos=await birdPhotoUrls(bondedBirds.filter(bird=>bird.status==='active').map(bird=>bird.photo_path));}}catch{/* bird-bonding.sql not run yet */}
+  const birdById=new Map((bondedBirds||[]).map(bird=>[bird.id,bird]));
   // Members who clock with their own RFID reader (loft clock). Their pigeons need an RFID tag.
   const readerByMember=new Map();
   try{const {data:readers,error:readerError}=await supabase.rpc('admin_list_rfid_devices');if(!readerError)(readers||[]).filter(reader=>reader.member_id).forEach(reader=>readerByMember.set(Number(reader.member_id),reader));}catch{/* rfid-devices.sql not run yet */}
@@ -25,14 +26,14 @@ export async function entriesPage(view,setPageCleanup=()=>{}) {
   try{const {data:club,error:clubError}=await supabase.from('clubs').select('rfid_entry_sticker').limit(1).maybeSingle();if(!clubError&&club?.rfid_entry_sticker==='optional')stickerRule='optional';}catch{/* club-settings.sql not run yet */}
   const RACE_KEY='avilonx.entries.race';let initialRaceId=null;
   try{const stored=Number(sessionStorage.getItem(RACE_KEY));if(races.some(race=>race.id===stored))initialRaceId=stored;}catch{/* storage unavailable */}
-  view.innerHTML=`<div class="entries-head"><h2>Race entries</h2><span class="entries-head-sep" aria-hidden="true"></span><label for="entry-race">Race schedule</label><select id="entry-race" name="race_id" form="entry-form" data-sheet-race required><option value="">Choose a race</option>${races.map((r,i)=>`<option value="${r.id}" ${r.id===initialRaceId||(!initialRaceId&&i===0)?'selected':''}>${escapeHTML(r.name)}</option>`).join('')}</select></div>
+  view.innerHTML=`<div class="entries-head"><h2>Race entries</h2><span class="entries-head-sep" aria-hidden="true"></span><label for="entry-race">Race schedule</label><select id="entry-race" name="race_id" form="entry-form" data-sheet-race required><option value="">Choose a race</option>${races.map((r,i)=>`<option value="${r.id}" ${r.id===initialRaceId||(!initialRaceId&&i===0)?'selected':''}>${escapeHTML(r.name)}</option>`).join('')}</select>${bondedBirds?`<label class="entries-bond-toggle"><input type="checkbox" data-race-bonding><span>Bonded birds only</span></label>`:''}</div>
   <section class="entry-tabs entries-shell" data-entry-tabs data-tab="register"><div class="entry-tab-bar entries-tab-bar" role="tablist" aria-label="Ways to add entries"><button type="button" role="tab" data-entry-tab="rfid" aria-selected="true"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 9.5a4 4 0 0 1 0 5M11.5 7a8 8 0 0 1 0 10M15 4.5a12 12 0 0 1 0 15"/><circle cx="4.5" cy="12" r="1"/></svg><span>RFID entries</span></button><button type="button" role="tab" data-entry-tab="sticker" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3M8 9v6M10.5 9v6M13 9v6M16 9v6"/></svg><span>Sticker entries</span></button><button type="button" role="tab" data-entry-tab="sheet" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3h8l5 5v13H6z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg><span>Scan race sheet</span></button><button type="button" role="tab" data-entry-tab="excel" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3h8l5 5v13H6z"/><path d="M14 3v5h5M9.5 12l5 6M14.5 12l-5 6"/></svg><span>Import Excel</span></button></div>
   <div class="entry-tab-pane entries-pane" data-entry-pane="register" role="tabpanel"><form id="entry-form" class="entries-form" data-mode="rfid">
    <div class="entries-cards">
     <section class="entries-card entries-member"><div class="entries-card-head"><span class="entries-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.8 3.4-5.8 6.5-5.8s5.7 2 6.5 5.8"/><circle cx="17" cy="9" r="2.8"/><path d="M16 14.4c2.7.2 4.6 2 5.3 5"/></svg></span><div><h3>Member &amp; bird</h3><p>Select the member and the bird</p></div></div>
      <div class="entries-row"><label class="field entries-ic-person"><span>Member</span><select name="member_id" required><option value="">Choose a member</option>${members.map(m=>`<option value="${m.id}">${escapeHTML(m.member_no)} · ${escapeHTML(m.full_name)}${readerByMember.has(m.id)?' · RFID reader':''}</option>`).join('')}</select></label><label class="field entries-ic-ring"><span>Ring number</span><input name="pigeon_ring" maxlength="80" required autocapitalize="characters" ${birds?'placeholder="Filled by the RFID tap"':''}></label></div>
      <small class="small member-reader-note" data-member-reader hidden></small><div class="entry-last-race" data-last-race hidden></div>
-     ${birds?`<div class="field entries-bird"><span id="entry-bird-label">Bird</span><div class="entry-bird-tap rfid-only" data-bird-tap role="status"><strong>Tap the bird's bonded RFID tag</strong><span>on the RFID reader chosen on the right. The bird then appears here.</span></div><div class="entry-bird-tap sticker-only" data-bird-tap role="status"><strong>Type the bonded bird's ring number</strong><span>in Ring number above. The bird then appears here.</span></div><div class="entry-bird-preview" data-bird-preview hidden></div><input type="hidden" name="pigeon_id"><small class="small" data-bird-hint>Only bonded birds can be entered. Bond new birds on <strong>Band Assignments</strong>.</small></div>`:''}
+     ${bondedBirds?`<div class="field entries-bird"><span id="entry-bird-label">Bird</span><div class="entry-bird-tap rfid-only" data-bird-tap role="status"><strong>Tap the bird's bonded RFID tag</strong><span>on the RFID reader chosen on the right. The bird then appears here.</span></div><div class="entry-bird-tap sticker-only" data-bird-tap role="status"><strong>Type the bonded bird's ring number</strong><span>in Ring number above. The bird then appears here.</span></div><div class="entry-bird-preview" data-bird-preview hidden></div><input type="hidden" name="pigeon_id"><small class="small" data-bird-hint>Only bonded birds can be entered. Bond new birds on <strong>Band Assignments</strong>.</small></div>`:''}
     </section>
     <section class="entries-card entries-reader"><div class="entries-card-head"><span class="entries-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 14h2M14 18h2M18 18h2v2"/></svg></span><div><h3><span class="rfid-only">RFID reader</span><span class="sticker-only">Sticker</span></h3><p><span class="rfid-only">Tap the tag, then scan or type the sticker</span><span class="sticker-only">Scan the barcode or type the number</span></p></div></div>
      <div class="reader-choice entries-reader-choice rfid-only" role="radiogroup" aria-label="Which RFID reader are you using?"><div class="reader-choice-options"><label><input type="radio" name="nfc_read_with" value="wireless"><span><strong>Wireless</strong> ESP8266</span></label><label><input type="radio" name="nfc_read_with" value="wired"><span><strong>Wired</strong> USB</span></label><label><input type="radio" name="nfc_read_with" value="phone"><span><strong>Android</strong> NFC</span></label></div></div>
@@ -104,7 +105,7 @@ export async function entriesPage(view,setPageCleanup=()=>{}) {
   const birdSelect=entryForm.elements.pigeon_id,birdPreview=view.querySelector('[data-bird-preview]'),birdTaps=[...view.querySelectorAll('[data-bird-tap]')];
   let tappedBirdId=null;
   const enteredInRace=()=>{const raceId=Number(view.querySelector('#entry-race').value);return new Set(entries.filter(entry=>Number(entry.race_id)===raceId&&entry.pigeon_id).map(entry=>entry.pigeon_id));};
-  const ringBird=()=>{const ring=String(entryForm.elements.pigeon_ring.value||'').trim().toUpperCase();if(!ring)return null;const memberId=Number(entryForm.elements.member_id.value);return birds.find(bird=>bird.status==='active'&&String(bird.ring_number).toUpperCase()===ring&&(!memberId||bird.member_id===memberId))||null;};
+  const ringBird=()=>{const ring=String(entryForm.elements.pigeon_ring.value||'').trim().toUpperCase();if(!ring||!birds)return null;const memberId=Number(entryForm.elements.member_id.value);return birds.find(bird=>bird.status==='active'&&String(bird.ring_number).toUpperCase()===ring&&(!memberId||bird.member_id===memberId))||null;};
   const currentBird=()=>birdById.get(tappedBirdId)||ringBird();
   // Same rule as the database (rfid-tag-in-use.sql): a tag still active in
   // another race (not closed, not expired) cannot be entered in a new one.
@@ -117,7 +118,7 @@ export async function entriesPage(view,setPageCleanup=()=>{}) {
     return `RFID tag still active in ${race?.name||'another race'} ${other.nfc_expires_at?`until ${formatDate(other.nfc_expires_at)}`:'until that race is closed'}: it cannot be entered in this race yet.`;
   };
   const showBird=()=>{
-    if(!birdSelect)return;
+    if(!birdSelect||!birds)return;
     const bird=currentBird();
     if(tappedBirdId)entryForm.elements.pigeon_ring.value=bird?.ring_number||'';
     entryForm.elements.nfc_tag.value=bird?.nfc_tag?formatNfcUid(bird.nfc_tag):'';
@@ -126,7 +127,7 @@ export async function entriesPage(view,setPageCleanup=()=>{}) {
     if(bird){const photo=birdPhotos.get(bird.photo_path),owner=members.find(member=>member.id===bird.member_id);birdPreview.innerHTML=`${photo?`<img src="${escapeHTML(photo)}" alt="Photo of ${escapeHTML(bird.bird_name)}">`:''}<div><div class="entry-bird-line"><strong>${escapeHTML(bird.ring_number)}</strong><span class="entry-bird-chip">${escapeHTML(bird.color)}</span><span class="entry-bird-chip is-bonded">✓ Bonded</span></div><span>${escapeHTML(bird.bird_name)} · ${escapeHTML(bird.loft_name)}${owner?` · ${escapeHTML(owner.full_name)}`:''}</span>${tagBusyText(bird)?`<span class="entry-bird-warning">${escapeHTML(tagBusyText(bird))}</span>`:''}<span class="entry-bird-nfc">${bird.id===tappedBirdId?`NFC ${escapeHTML(formatNfcUid(bird.nfc_tag))} · tapped ✓`:`Entered by ring number: clocked with its sticker${bird.nfc_tag?` (bonded NFC ${escapeHTML(formatNfcUid(bird.nfc_tag))})`:''}`}</span></div><button class="button secondary entry-bird-change" type="button" data-clear-bird>Change</button>`;birdPreview.querySelector('[data-clear-bird]').onclick=()=>{tappedBirdId=null;entryForm.elements.pigeon_ring.value='';showBird();message('Tap the bird\'s RFID tag again, or type its ring number.','info');};}
   };
   const fillBirds=()=>{
-    if(!birdSelect)return;
+    if(!birdSelect||!birds)return;
     const memberId=Number(entryForm.elements.member_id.value),entered=enteredInRace();
     const tapped=birdById.get(tappedBirdId);
     if(tapped&&(tapped.member_id!==memberId||entered.has(tapped.id)))tappedBirdId=null;
@@ -152,7 +153,28 @@ export async function entriesPage(view,setPageCleanup=()=>{}) {
     entryForm.elements.pigeon_ring.placeholder=birds?(rfid?'Filled by the RFID tap':'Type the bonded bird\'s ring number'):'';
     if(birdSelect)showBird();
   };
-  entryForm.addEventListener('entry-mode',applyEntryMode);applyEntryMode();
+  entryForm.addEventListener('entry-mode',applyEntryMode);
+  // "Bonded birds only" (per race): unticked, any pigeon is entered by ring
+  // number with its sticker or NFC tag. Locked once the race is released.
+  const bondBox=view.querySelector('[data-race-bonding]'),birdField=view.querySelector('.entries-bird');
+  const selectedRace=()=>races.find(race=>race.id===Number(view.querySelector('#entry-race').value));
+  const applyBonding=()=>{
+    const race=selectedRace(),on=Boolean(bondedBirds)&&race?.requires_bonding!==false;
+    birds=on?bondedBirds:null;
+    if(bondBox){bondBox.checked=race?.requires_bonding!==false;bondBox.disabled=!race||Boolean(race.release_at_utc);bondBox.closest('label').title=race?.release_at_utc?'Locked: the race has a release date and time':'Ticked: only bonded birds. Unticked: any pigeon by ring number with its sticker or NFC tag.';}
+    if(birdField)birdField.hidden=!on;
+    entryForm.elements.nfc_tag.readOnly=on;entryForm.dataset.bonding=on?'on':'off';
+    applyEntryMode();if(!on)entryForm.elements.nfc_tag.placeholder='Tap the tag on the reader';
+  };
+  if(bondBox)bondBox.onchange=async()=>{
+    const race=selectedRace();if(!race)return;
+    const want=bondBox.checked;bondBox.disabled=true;
+    const {error:bondError}=await supabase.from('races').update({requires_bonding:want}).eq('id',race.id);
+    if(bondError){bondBox.checked=!want;bondBox.disabled=false;message(/requires_bonding/i.test(bondError.message||'')?'"Bonded birds only" is not set up yet. Run avilonx-update.sql in the Supabase SQL Editor.':/released/i.test(bondError.message||'')?'This race has a release date and time: "Bonded birds only" can no longer be changed.':dbError(bondError),'error');return;}
+    race.requires_bonding=want;applyBonding();
+    message(want?`${race.name}: bonded birds only.`:`${race.name}: any pigeon can be entered by ring number with its sticker or NFC tag.`,'success');
+  };
+  view.querySelector('#entry-race').addEventListener('change',applyBonding);applyBonding();
   // The race's RFID tag expiry (set on Race schedules).
   const expiryBox=view.querySelector('[data-race-expiry]');
   const showRaceExpiry=()=>{const race=races.find(item=>item.id===Number(view.querySelector('#entry-race').value));if(!expiryBox)return;const days=race?.nfc_expiry_days;expiryBox.textContent=days?`${days} day${days===1?'':'s'} after release`:'No expiry';expiryBox.title='Set for the whole race on Race schedules';};

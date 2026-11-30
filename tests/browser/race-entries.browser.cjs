@@ -45,4 +45,21 @@ module.exports = async (page, { open, check, sample, toast }) => {
   check((await page.locator('[data-last-bird]').count()) >= 1, 'offers the member\'s birds from the last race');
   await tap('843519DB');
   check((await page.locator('#entry-form').getAttribute('data-mode')) === 'rfid', 'an RFID tap on Sticker entries switches to RFID entries');
+  // Bonded birds only (per race): unticked, any pigeon by ring number.
+  await page.click('[data-entry-tab=rfid]');
+  await page.selectOption('#entry-race', '6');
+  check(await page.locator('[data-race-bonding]').isChecked(), 'Bonded birds only is ticked by default');
+  await page.locator('[data-race-bonding]').uncheck(); await page.waitForTimeout(300);
+  const bondOp = await page.evaluate(() => window.FAKE.ops.filter(o => o[0] === 'update' && o[1] === 'races').at(-1)?.[2] || {});
+  check(bondOp.requires_bonding === false, 'unticking saves it on the race');
+  check(await page.locator('.entries-bird').isHidden() && !(await page.locator('#entry-form [name=pigeon_ring]').evaluate(i => i.readOnly)), 'unticked: no bonded-bird box, the ring number can be typed');
+  await page.click('[data-entry-tab=sticker]');
+  await page.selectOption('#entry-form [name=member_id]', '7');
+  await page.fill('#entry-form [name=pigeon_ring]', 'pha-free-9'); await page.fill('#entry-form [name=barcode]', '555');
+  await page.click('#entry-form button.primary'); await page.waitForTimeout(400);
+  const free = await page.evaluate(() => window.FAKE.ops.filter(o => o[0] === 'insert' && o[1] === 'race_entries').at(-1)?.[2] || {});
+  check(free.pigeon_ring === 'PHA-FREE-9' && !free.pigeon_id && free.barcode === '555', 'saves an unbonded pigeon by ring number');
+  const releasedRace = await page.evaluate(() => window.FAKE.tables.races.find(r => r.release_at_utc)?.id);
+  await page.selectOption('#entry-race', String(releasedRace));
+  check(await page.locator('[data-race-bonding]').isDisabled(), 'a released race: the checkbox is locked');
 };
