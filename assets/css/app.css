@@ -2146,3 +2146,17 @@ body:is([data-view="clocking"],[data-view="member-clocking"]) .topbar::after{bac
 /* Club logo in the blue header: bigger, on a white rounded tile */
 .topbar .club-logo{width:64px;height:64px;margin-right:16px;padding:5px;border-radius:16px;background:#fff;box-shadow:0 6px 16px -8px #06245a99,0 0 0 2px #ffffff66}
 @media (max-width:720px){.topbar .club-logo{width:46px;height:46px;margin-right:12px;padding:4px;border-radius:12px}}
+/* "Ready to Scan" sheet in the iPhone style: floating card, grey title, phone
+   in a circle, grey Cancel. */
+.nfc-sheet{inset:auto 12px max(12px,env(safe-area-inset-bottom)) 12px;width:min(420px,calc(100vw - 24px));padding:26px 22px 22px;border-radius:30px;box-shadow:0 20px 50px -20px #0f172a80}
+.nfc-sheet-grip{display:none}
+.nfc-sheet h2{margin:0 0 18px;font:500 28px/1.2 var(--font);color:#8e8e93;letter-spacing:0}
+.nfc-sheet-art{width:132px;margin:0 auto 18px}
+.nfc-sheet-text{color:#111;font-size:17px;line-height:1.4}
+.nfc-sheet-actions{margin-top:26px}
+.nfc-sheet-button{min-height:54px;border:0;border-radius:14px;background:#d1d1d6;color:#111;font:600 18px var(--font);cursor:pointer}
+.nfc-sheet-button:hover{background:#c7c7cc}
+.nfc-sheet-button.is-main{background:#0a84ff;color:#fff}
+.nfc-sheet-button.is-main:hover{background:#0074e8}
+.nfc-sheet-button:focus-visible{outline:3px solid #0a84ff66;outline-offset:2px}
+@media (min-width:721px){.nfc-sheet{inset:auto 0 32px 0;margin:0 auto}}
