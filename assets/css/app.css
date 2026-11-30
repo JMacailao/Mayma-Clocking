@@ -2051,11 +2051,11 @@ th{color:#4d6a99}
 /* In the blue banner the page title always shows (the top bar's copy is small). */
 .page-view>:is(.split-heading,.welcome-row,.birds-head):first-child h2.sr-only{position:static;width:auto;height:auto;margin:0;overflow:visible;clip:auto;white-space:normal}
 .page-view>:is(.split-heading,.welcome-row,.birds-head).is-empty:first-child{margin:0 0 18px}
-/* Banner picture: a racing pigeon on the right (assets/images/pigeon.svg) */
+/* Banner picture: sizing (the photo itself is set further down) */
 .page-view>:is(.split-heading,.welcome-row,.birds-head):first-child{padding-right:min(34%,230px)}
 .page-view>:is(.split-heading,.welcome-row,.birds-head):first-child::after{
   right:12px;bottom:-6px;width:min(30%,200px);height:auto;aspect-ratio:240/200;opacity:1;
-  background:url("../images/pigeon.svg") right bottom/contain no-repeat;filter:drop-shadow(0 10px 14px #06245a66)}
+  filter:drop-shadow(0 10px 14px #06245a66)}
 /* Banners with buttons or filters keep the room for them on the left; the pigeon sits behind. */
 .page-view>:is(.split-heading,.welcome-row,.birds-head):first-child>*{position:relative;z-index:1}
 @media (max-width:720px){
@@ -2068,3 +2068,15 @@ th{color:#4d6a99}
 .page-view>:is(.split-heading,.welcome-row,.birds-head):first-child{min-height:112px}
 .page-view>:is(.split-heading,.welcome-row,.birds-head):first-child::after{top:8px;bottom:-4px;width:auto;height:auto;max-width:34%}
 @media (max-width:720px){.page-view>:is(.split-heading,.welcome-row,.birds-head):first-child::after{top:14px;width:auto}}
+/* Banner picture: real pigeon photos (transparent cut-outs), standing on the
+   banner's bottom edge. Admin: side view; member: front view; Clock: curious. */
+.page-view>:is(.split-heading,.welcome-row,.birds-head):first-child::after{
+  top:4px;bottom:0;right:10px;width:38%;max-width:300px;aspect-ratio:auto;opacity:1;filter:drop-shadow(0 8px 16px #06245a55);
+  background:url("../images/pigeon-side.webp") right bottom/contain no-repeat}
+.member-body .page-view>:is(.split-heading,.welcome-row,.birds-head):first-child::after{background-image:url("../images/pigeon-front.webp")}
+.page-view:is([data-view="clocking"],[data-view="member-clocking"])>:is(.split-heading,.welcome-row):first-child::after,.member-body .page-view[data-view="member-clocking"]>.split-heading:first-child::after{background-image:url("../images/pigeon-curious.webp")}
+.page-view>:is(.split-heading,.welcome-row,.birds-head):first-child{min-height:132px;padding-right:min(38%,300px)}
+@media (max-width:720px){
+  .page-view>:is(.split-heading,.welcome-row,.birds-head):first-child{min-height:120px;padding-right:36%}
+  .page-view>:is(.split-heading,.welcome-row,.birds-head):first-child::after{top:6px;right:4px;width:40%}
+}
