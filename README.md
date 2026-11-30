@@ -299,6 +299,10 @@ Create a club account with exactly that name to hand the old data to that club.
 
 ## Install AvilonX on Android
 
+The Android app is the native Flutter app in `flutter-app/`: see
+[docs/FLUTTER-APP.md](docs/FLUTTER-APP.md). Without the app, the website can also be installed
+from Chrome:
+
 After publishing the latest files over HTTPS, open the site in Chrome on Android.
 Use **Install AvilonX** when Chrome offers installation, or Chrome's menu →
 **Add to Home screen** → **Install** (wording depends on the Chrome version).
@@ -391,5 +395,6 @@ next to what was read, so misread values can be corrected before saving.
 - [docs/TESTING.md](docs/TESTING.md): the automatic tests and how to run them (`npm test`, `npm run test:browser`, `npm run test:sql`).
 - [docs/PASSWORD-RESET.md](docs/PASSWORD-RESET.md): members reset a forgotten password by email (Resend + Edge Function setup).
 - [docs/RFID-READER.md](docs/RFID-READER.md): the loft RFID reader (ESP8266 or ESP32): parts, wiring, OLED screens.
+- [docs/FLUTTER-APP.md](docs/FLUTTER-APP.md): the Android app (Flutter, `flutter-app/`), building and releasing the APK.
 - [docs/PUSH.md](docs/PUSH.md): push notifications on the website and the Android app (deploy the `avilonx-push` Edge Function).
 - [docs/BACKUP.md](docs/BACKUP.md): daily encrypted database backups, the uptime check and app error reports.

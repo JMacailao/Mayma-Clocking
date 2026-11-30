@@ -18,7 +18,7 @@ Club admins, staff and the Super Admin keep using the website. The app sends the
 ## Build
 
 GitHub Actions (`.github/workflows/android.yml`) checks, tests and builds the APK on each
-push that touches `mobile/`.
+push that touches `flutter-app/`.
 
 - On `main`, with the signing secrets set, it publishes `AvilonX.apk` on Releases.
 - The application ID (`site.avilonx.app`) and signing key are the same as the old
@@ -28,12 +28,11 @@ push that touches `mobile/`.
 Locally (Flutter 3.50):
 
 ```bash
-cd mobile
+cd flutter-app
 flutter pub get
 flutter analyze
 flutter test
 flutter build apk --release   # needs the Android SDK
 ```
 
-Coming next: Firebase notifications (needs `android/app/google-services.json`) and the club
-admin screens.
+Full guide: [docs/FLUTTER-APP.md](../docs/FLUTTER-APP.md).

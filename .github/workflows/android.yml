@@ -1,4 +1,4 @@
-# Builds the AvilonX Android app: the native Flutter member app in mobile/.
+# Builds the AvilonX Android app: the native Flutter member app in flutter-app/.
 # (android/ is the old web-wrapper app, kept for reference; it is no longer built.)
 # Same application ID and signing key, so phones with the old app update in place.
 #
@@ -16,7 +16,7 @@ name: android
 on:
   push:
     paths:
-      - 'mobile/**'
+      - 'flutter-app/**'
       - '.github/workflows/android.yml'
       - '.well-known/assetlinks.json'
       - 'android-app.json'
@@ -52,7 +52,7 @@ jobs:
           cache: true
 
       - name: Check and test
-        working-directory: mobile
+        working-directory: flutter-app
         run: |
           flutter pub get
           flutter analyze
@@ -71,7 +71,7 @@ jobs:
           fi
 
       - name: Build
-        working-directory: mobile
+        working-directory: flutter-app
         env:
           AVILONX_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
