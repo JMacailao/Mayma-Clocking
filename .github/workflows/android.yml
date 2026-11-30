@@ -1,11 +1,12 @@
-# Builds the AvilonX Android app (android/), a Trusted Web Activity for
-# https://www.avilonx.site.
+# Builds the AvilonX Android app: the native Flutter member app in flutter-app/.
+# (android/ is the old web-wrapper app, kept for reference; it is no longer built.)
+# Same application ID and signing key, so phones with the old app update in place.
 #
 # Signed release: add two repository secrets (Settings → Secrets and variables →
 # Actions): ANDROID_KEYSTORE_BASE64 (the keystore file, base64) and
 # ANDROID_KEYSTORE_PASSWORD. Each build on main then publishes AvilonX.apk on the
 # Releases page. Without them a debug APK is built (for checking the build only:
-# it cannot be updated in place and opens with an address bar).
+# it cannot be updated in place).
 #
 # New APK: raise versionCode (and versionName) in /android-app.json. The app
 # then shows members an Update button once the release is published. A version
@@ -15,7 +16,7 @@ name: android
 on:
   push:
     paths:
-      - 'android/**'
+      - 'flutter-app/**'
       - '.github/workflows/android.yml'
       - '.well-known/assetlinks.json'
       - 'android-app.json'
@@ -44,9 +45,18 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: subosito/flutter-action@v2
         with:
-          gradle-version: '8.10.2'
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: Check and test
+        working-directory: flutter-app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
 
       - name: Signing key
         env:
@@ -61,13 +71,13 @@ jobs:
           fi
 
       - name: Build
-        working-directory: android
+        working-directory: flutter-app
         env:
           AVILONX_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          if [ -n "$SIGNED" ]; then gradle --no-daemon assembleRelease; else gradle --no-daemon assembleDebug; fi
+          flutter build apk --release
           mkdir -p ../dist
-          if [ -n "$SIGNED" ]; then cp app/build/outputs/apk/release/app-release.apk ../dist/AvilonX.apk; else cp app/build/outputs/apk/debug/app-debug.apk ../dist/AvilonX-debug.apk; fi
+          if [ -n "$SIGNED" ]; then cp build/app/outputs/flutter-apk/app-release.apk ../dist/AvilonX.apk; else cp build/app/outputs/flutter-apk/app-release.apk ../dist/AvilonX-debug.apk; fi
           ls -l ../dist
 
       - uses: actions/upload-artifact@v4
@@ -82,4 +92,4 @@ jobs:
         run: |
           name="${{ steps.version.outputs.name }}"
           gh release create "android-$name" dist/AvilonX.apk --latest --title "AvilonX for Android $name" \
-            --notes "Install on Android: download AvilonX.apk on the phone, open it and allow installing from this source. Sign in with your usual club or member account."
+            --notes "Install on Android: download AvilonX.apk on the phone, open it and allow installing from this source. Sign in with your member username and password. Club admins and staff keep using www.avilonx.site."
