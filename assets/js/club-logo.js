@@ -10,7 +10,7 @@ export function showClubLogo(path,root=document){
   const spot=root.querySelector('[data-club-logo]');if(!spot)return;
   const url=clubLogoUrl(path);
   spot.hidden=!url;
-  spot.innerHTML=url?`<img src="${url.replace(/"/g,'&quot;')}" alt="" width="32" height="32">`:'';
+  spot.innerHTML=url?`<img src="${url.replace(/"/g,'&quot;')}" alt="" width="64" height="64">`:'';
 }
 
 // At most 256 px on its long side, as PNG (keeps transparency).

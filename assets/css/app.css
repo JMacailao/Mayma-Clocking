@@ -2143,3 +2143,6 @@ body:is([data-view="clocking"],[data-view="member-clocking"]) .topbar::after{bac
   .topbar-right{display:none}
 }
 .app-header .topbar{position:relative}
+/* Club logo in the blue header: bigger, on a white rounded tile */
+.topbar .club-logo{width:64px;height:64px;margin-right:16px;padding:5px;border-radius:16px;background:#fff;box-shadow:0 6px 16px -8px #06245a99,0 0 0 2px #ffffff66}
+@media (max-width:720px){.topbar .club-logo{width:46px;height:46px;margin-right:12px;padding:4px;border-radius:12px}}
