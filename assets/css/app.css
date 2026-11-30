@@ -1963,3 +1963,10 @@ dialog{border-radius:16px}
 .my-coords-meter span{display:block;height:100%;width:0;background:linear-gradient(90deg,#f59e0b,#16a34a);transition:width .4s}
 .my-coords-tips{margin:10px 0 0;padding-left:18px;color:var(--muted)}
 .my-coords-live[hidden]{display:none}
+.my-clubs-same{display:flex;align-items:center;gap:8px;min-height:var(--target);font-size:14px}
+.my-clubs-same input{width:20px;height:20px}
+.my-clubs-loft{display:grid;gap:10px;padding:12px;border:1px dashed var(--line);border-radius:var(--radius-sm);background:var(--soft)}
+.my-clubs-loft[hidden]{display:none}
+.my-clubs-loft p{margin:0}
+.join-loft a{color:var(--green);font-weight:600}
+.sticker-open-races{grid-column:1/-1;margin:0;color:var(--muted)}

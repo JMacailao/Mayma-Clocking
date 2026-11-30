@@ -31,6 +31,7 @@ checklist** page shows which parts are done.
 | `landing.sql` | Home page: "Racing today" and club requests from the "Get AvilonX for your club" form. |
 | `season-standings.sql` | Member loft reader status (taps waiting to send) and season standings (loft points, ace pigeons). |
 | `error-log.sql` | Errors from people's browsers and the app, shown to the Super Admin (App errors). |
+| `sticker-auto-race.sql` | Clocking → Sticker without choosing a race: the server finds the race (and club) from the sticker. |
 | `club-logo.sql` | `clubs.logo_path`, public `club-logos` bucket (club admin writes own folder), `admin_set_club_logo()`. |
 | `clock-videos.sql` | Short video per clocking: `clock_videos`, private `clock-videos` bucket, `member_save_clock_video()`. Members see their own, the club sees all of its own. |
 | `race-point-recalc.sql` | Editing a race point's location or coordinates moves the races using it and recalculates every entry's distance (so speeds and ranks), clocked birds included. |

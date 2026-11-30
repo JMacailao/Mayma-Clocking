@@ -32,6 +32,7 @@
 --   season-standings.sql
 --   error-log.sql
 --   member-clubs.sql
+--   sticker-auto-race.sql
 --   race-autoclose.sql
 --   race-delete.sql
 --   billing.sql
@@ -3355,17 +3356,34 @@ REVOKE ALL ON FUNCTION public.telegram_link_by_code(text, bigint), public.telegr
 GRANT EXECUTE ON FUNCTION public.telegram_link_by_code(text, bigint), public.telegram_unlink_chat(bigint),
   public.telegram_take_message(bigint), public.telegram_mark_sent(bigint, text) TO service_role;
 
+-- The login of a member record in another club (member-clubs.sql), or null.
+CREATE OR REPLACE FUNCTION public._member_link_user(p_member_id bigint)
+RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v uuid;
+BEGIN
+  IF to_regclass('public.member_links') IS NULL THEN RETURN NULL; END IF;
+  EXECUTE 'SELECT user_id FROM public.member_links WHERE member_id = $1' INTO v USING p_member_id;
+  RETURN v;
+END;
+$$;
+REVOKE ALL ON FUNCTION public._member_link_user(bigint) FROM PUBLIC, anon, authenticated;
+
 -- ---- A clock is saved: message the owner (if they own a reader and connected Telegram)
 CREATE OR REPLACE FUNCTION public._telegram_on_clock()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
   e public.race_entries%ROWTYPE; r public.races%ROWTYPE; m public.members%ROWTYPE; s public.telegram_settings%ROWTYPE;
-  v_seconds numeric; v_text text; v_id bigint; v_how text;
+  v_seconds numeric; v_text text; v_id bigint; v_how text; v_home bigint;
 BEGIN
   SELECT * INTO e FROM public.race_entries WHERE id = NEW.race_entry_id;
   IF NOT FOUND THEN RETURN NULL; END IF;
   SELECT * INTO m FROM public.members WHERE id = e.member_id;
-  IF m.telegram_chat_id IS NULL OR NOT public._member_owns_reader(m.id) THEN RETURN NULL; END IF;
+  -- A member in several clubs connects Telegram (and owns readers) on their first club's record.
+  SELECT p.member_id INTO v_home FROM public.app_profiles AS p WHERE p.id = public._member_link_user(m.id) AND p.member_id <> m.id;
+  IF m.telegram_chat_id IS NULL AND v_home IS NOT NULL THEN
+    SELECT h.telegram_chat_id INTO m.telegram_chat_id FROM public.members AS h WHERE h.id = v_home;
+  END IF;
+  IF m.telegram_chat_id IS NULL OR NOT (public._member_owns_reader(m.id) OR (v_home IS NOT NULL AND public._member_owns_reader(v_home))) THEN RETURN NULL; END IF;
   SELECT * INTO r FROM public.races WHERE id = e.race_id;
   v_seconds := CASE WHEN r.release_at_utc IS NOT NULL AND NEW.received_at_utc > r.release_at_utc THEN extract(epoch FROM NEW.received_at_utc - r.release_at_utc) END;
   v_how := CASE WHEN NEW.source = 'barcode' THEN 'Sticker' WHEN NEW.source = 'admin_manual' THEN 'Club'
@@ -3576,6 +3594,18 @@ GRANT EXECUTE ON FUNCTION public.push_public_key(), public.push_subscribe(text, 
 GRANT EXECUTE ON FUNCTION public.push_save_keys(text, jsonb, text), public.push_keys(), public.push_take(bigint),
   public.push_done(bigint, text, text[]) TO service_role;
 
+-- The login of a member record in another club (member-clubs.sql), or null.
+CREATE OR REPLACE FUNCTION public._member_link_user(p_member_id bigint)
+RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v uuid;
+BEGIN
+  IF to_regclass('public.member_links') IS NULL THEN RETURN NULL; END IF;
+  EXECUTE 'SELECT user_id FROM public.member_links WHERE member_id = $1' INTO v USING p_member_id;
+  RETURN v;
+END;
+$$;
+REVOKE ALL ON FUNCTION public._member_link_user(bigint) FROM PUBLIC, anon, authenticated;
+
 -- ---- What sends a notification -----------------------------------------------------
 -- A pigeon is clocked: its owner, and the club's administrators and staff.
 CREATE OR REPLACE FUNCTION public._push_on_clock()
@@ -3592,7 +3622,9 @@ BEGIN
   v_seconds := CASE WHEN r.release_at_utc IS NOT NULL AND NEW.received_at_utc > r.release_at_utc THEN extract(epoch FROM NEW.received_at_utc - r.release_at_utc) END;
   v_detail := to_char(NEW.received_at_utc + interval '8 hours', 'HH12:MI:SS AM')
     || CASE WHEN v_seconds IS NOT NULL THEN ' · ' || to_char(e.distance_m * 60 / v_seconds, 'FM999,999,990.000') || ' m/min' ELSE '' END;
-  FOR v_user IN SELECT p.id FROM public.app_profiles AS p WHERE p.member_id = m.id AND p.role = 'member' AND p.is_active IS NOT FALSE LOOP
+  -- The member's login: by its first club record, or (member-clubs.sql) by a record in another club.
+  FOR v_user IN SELECT p.id FROM public.app_profiles AS p WHERE p.role = 'member' AND p.is_active IS NOT FALSE
+      AND (p.member_id = m.id OR (to_regclass('public.member_links') IS NOT NULL AND public._member_link_user(m.id) = p.id)) LOOP
     PERFORM public._push_queue(v_user, '🕊 ' || v_ring || ' was clocked', r.name || ' · ' || v_detail
       || CASE WHEN r.requires_show_up THEN E'\nBring it to the club for Show up before the race is closed.' ELSE '' END,
       'pages/member/history/index.html', 'clock-' || NEW.id);
@@ -4210,14 +4242,24 @@ $$;
 REVOKE ALL ON FUNCTION public.member_reader_status() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.member_reader_status() TO authenticated;
 
-CREATE OR REPLACE FUNCTION public.season_standings(p_year integer DEFAULT NULL)
+-- p_club_id: for a member in several clubs (member-clubs.sql), which of their
+-- clubs; club admins and staff always get their own club.
+DROP FUNCTION IF EXISTS public.season_standings(integer);
+CREATE OR REPLACE FUNCTION public.season_standings(p_year integer DEFAULT NULL, p_club_id bigint DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
   v_club bigint := public.current_club_id();
   v_year integer := coalesce(p_year, extract(year FROM now() AT TIME ZONE 'Asia/Manila')::integer);
-  v_out jsonb;
+  v_out jsonb; v_clubs jsonb := '[]'::jsonb; v_mine bigint[] := '{}';
 BEGIN
   IF v_club IS NULL THEN RAISE EXCEPTION 'Sign in with a club account.' USING ERRCODE = '42501'; END IF;
+  -- A member: every club they belong to can be chosen.
+  IF public.current_member_id() IS NOT NULL AND to_regprocedure('public.current_member_all_ids()') IS NOT NULL THEN
+    EXECUTE 'SELECT public.current_member_all_ids()' INTO v_mine;
+    SELECT coalesce(jsonb_agg(jsonb_build_object('club_id', c.id, 'club_name', c.name) ORDER BY c.id = v_club DESC, c.name), '[]'::jsonb) INTO v_clubs
+      FROM public.clubs AS c WHERE c.id IN (SELECT m.club_id FROM public.members AS m WHERE m.id = ANY(v_mine));
+    IF p_club_id IS NOT NULL AND EXISTS (SELECT 1 FROM jsonb_array_elements(v_clubs) AS x WHERE (x->>'club_id')::bigint = p_club_id) THEN v_club := p_club_id; END IF;
+  END IF;
   WITH counted AS (
     SELECT r.id AS race_id, m.id AS member_id, m.full_name, m.loft_name, m.member_no,
       coalesce(e.pigeon_ring, k.pigeon_ring) AS ring,
@@ -4249,7 +4291,7 @@ BEGIN
     FROM ranked GROUP BY ring, member_id HAVING count(*) >= 2
   )
   SELECT jsonb_build_object(
-    'year', v_year,
+    'year', v_year, 'club_id', v_club, 'clubs', v_clubs,
     'races', (SELECT count(DISTINCT race_id) FROM counted),
     'lofts', coalesce((SELECT jsonb_agg(to_jsonb(l) - 'id' || jsonb_build_object('member_id', l.id, 'best_speed', round(l.best_speed, 3)) ORDER BY l.points DESC, l.wins DESC, l.best_speed DESC) FROM lofts AS l), '[]'::jsonb),
     'aces', coalesce((SELECT jsonb_agg(jsonb_build_object('ring', a.ring, 'member_id', a.member_id, 'full_name', a.full_name, 'loft_name', a.loft_name, 'races', a.races,
@@ -4260,8 +4302,8 @@ BEGIN
   RETURN v_out;
 END;
 $$;
-REVOKE ALL ON FUNCTION public.season_standings(integer) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.season_standings(integer) TO authenticated;
+REVOKE ALL ON FUNCTION public.season_standings(integer, bigint) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.season_standings(integer, bigint) TO authenticated;
 
 NOTIFY pgrst, 'reload schema';
 
@@ -4377,6 +4419,9 @@ CREATE TABLE IF NOT EXISTS public.club_join_requests (
   decided_by uuid,
   member_id bigint REFERENCES public.members(id) ON DELETE SET NULL
 );
+-- A different loft for this club: its location (empty = same loft as the first club).
+ALTER TABLE public.club_join_requests ADD COLUMN IF NOT EXISTS latitude numeric(10,7) CHECK (latitude BETWEEN -90 AND 90);
+ALTER TABLE public.club_join_requests ADD COLUMN IF NOT EXISTS longitude numeric(10,7) CHECK (longitude BETWEEN -180 AND 180);
 CREATE UNIQUE INDEX IF NOT EXISTS club_join_requests_one_pending ON public.club_join_requests (user_id, club_id) WHERE status = 'pending';
 ALTER TABLE public.club_join_requests ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.member_links, public.club_join_requests FROM anon, authenticated;
@@ -4413,6 +4458,15 @@ RETURNS bigint[] LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
       THEN ARRAY[public.current_member_id()] END,
     '{}'::bigint[])
 $$;
+-- Every member record of the signed-in member, On or Off (their own records
+-- stay readable, so Settings keeps working when a club is switched Off).
+CREATE OR REPLACE FUNCTION public.current_member_all_ids()
+RETURNS bigint[] LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT coalesce(array_agg(DISTINCT x), '{}'::bigint[]) FROM (
+    SELECT l.member_id AS x FROM public.member_links l JOIN public.app_profiles p ON p.id = l.user_id
+     WHERE l.user_id = (SELECT auth.uid()) AND p.role = 'member' AND p.is_active
+    UNION SELECT public.current_member_id()) AS ids WHERE x IS NOT NULL
+$$;
 CREATE OR REPLACE FUNCTION public.current_member_club_ids()
 RETURNS bigint[] LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   SELECT coalesce(array_agg(m.club_id), '{}'::bigint[]) FROM public.members m WHERE m.id = ANY(public.current_member_ids())
@@ -4423,13 +4477,13 @@ RETURNS bigint LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   SELECT m.id FROM public.members m JOIN public.races r ON r.club_id = m.club_id
   WHERE r.id = p_race_id AND m.id = ANY(public.current_member_ids()) LIMIT 1
 $$;
-REVOKE ALL ON FUNCTION public.current_member_ids(), public.current_member_club_ids(), public.member_id_in_race(bigint) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.current_member_ids(), public.current_member_club_ids(), public.member_id_in_race(bigint) TO authenticated;
+REVOKE ALL ON FUNCTION public.current_member_ids(), public.current_member_all_ids(), public.current_member_club_ids(), public.member_id_in_race(bigint) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.current_member_ids(), public.current_member_all_ids(), public.current_member_club_ids(), public.member_id_in_race(bigint) TO authenticated;
 
 -- 3. Read rules: a member sees their records in every club that is On ---------------------------
 DROP POLICY IF EXISTS members_read ON public.members;
 CREATE POLICY members_read ON public.members FOR SELECT TO authenticated
-  USING ((public.can_manage_club_data() AND club_id = public.current_club_id()) OR id = ANY(public.current_member_ids()));
+  USING ((public.can_manage_club_data() AND club_id = public.current_club_id()) OR id = ANY(public.current_member_all_ids()));
 DROP POLICY IF EXISTS entries_read ON public.race_entries;
 CREATE POLICY entries_read ON public.race_entries FOR SELECT TO authenticated
   USING (member_id = ANY(public.current_member_ids()) OR (public.can_manage_club_data()
@@ -4454,7 +4508,8 @@ CREATE POLICY points_read ON public.race_points FOR SELECT TO authenticated
   USING ((public.can_manage_club_data() AND club_id = public.current_club_id()) OR club_id = ANY(public.current_member_club_ids()));
 DROP POLICY IF EXISTS clubs_read ON public.clubs;
 CREATE POLICY clubs_read ON public.clubs FOR SELECT TO authenticated
-  USING (public.is_superadmin() OR id = public.current_club_id() OR id = ANY(public.current_member_club_ids()));
+  USING (public.is_superadmin() OR id = public.current_club_id() OR id = ANY(public.current_member_club_ids())
+    OR EXISTS (SELECT 1 FROM public.members m WHERE m.club_id = clubs.id AND m.id = ANY(public.current_member_all_ids())));
 
 -- 4. Member functions: clock and see readers in every club that is On -------------------------
 -- (their bodies come from earlier files; the member checks are widened here.)
@@ -4528,7 +4583,10 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.member_join_club(p_club_id bigint, p_loft_name text, p_message text DEFAULT '')
+-- p_latitude / p_longitude: the loft's location when it is a different loft
+-- (empty = same loft as in the first club).
+DROP FUNCTION IF EXISTS public.member_join_club(bigint, text, text);
+CREATE OR REPLACE FUNCTION public.member_join_club(p_club_id bigint, p_loft_name text, p_message text DEFAULT '', p_latitude numeric DEFAULT NULL, p_longitude numeric DEFAULT NULL)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE v_user uuid := public._member_user(); v_admin uuid;
 BEGIN
@@ -4536,7 +4594,11 @@ BEGIN
   IF EXISTS (SELECT 1 FROM public.member_links WHERE user_id = v_user AND club_id = p_club_id) THEN RAISE EXCEPTION 'You are already a member of this club.' USING ERRCODE = '22023'; END IF;
   IF EXISTS (SELECT 1 FROM public.club_join_requests WHERE user_id = v_user AND club_id = p_club_id AND status = 'pending') THEN RAISE EXCEPTION 'Your request to this club is waiting for approval.' USING ERRCODE = '22023'; END IF;
   IF length(btrim(coalesce(p_loft_name, ''))) < 2 THEN RAISE EXCEPTION 'Enter your loft name.' USING ERRCODE = '22023'; END IF;
-  INSERT INTO public.club_join_requests (user_id, club_id, loft_name, message) VALUES (v_user, p_club_id, left(btrim(p_loft_name), 120), nullif(left(btrim(coalesce(p_message, '')), 500), ''));
+  IF (p_latitude IS NULL) <> (p_longitude IS NULL) OR p_latitude NOT BETWEEN -90 AND 90 OR p_longitude NOT BETWEEN -180 AND 180 THEN
+    RAISE EXCEPTION 'Get the loft location again (latitude and longitude).' USING ERRCODE = '22023';
+  END IF;
+  INSERT INTO public.club_join_requests (user_id, club_id, loft_name, message, latitude, longitude)
+  VALUES (v_user, p_club_id, left(btrim(p_loft_name), 120), nullif(left(btrim(coalesce(p_message, '')), 500), ''), round(p_latitude, 7), round(p_longitude, 7));
   IF to_regprocedure('public._push_queue(uuid,text,text,text,text)') IS NOT NULL THEN
     FOR v_admin IN SELECT p.id FROM public.app_profiles p WHERE p.role = 'admin' AND p.club_id = p_club_id AND p.is_active LOOP
       PERFORM public._push_queue(v_admin, 'New member request', 'A member asks to join your club: ' || left(btrim(p_loft_name), 60), 'pages/admin/members/index.html', 'join-' || v_user || '-' || p_club_id);
@@ -4554,9 +4616,16 @@ $$;
 
 CREATE OR REPLACE FUNCTION public.member_set_club_on(p_club_id bigint, p_on boolean)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_user uuid := public._member_user();
 BEGIN
-  UPDATE public.member_links SET is_on = coalesce(p_on, true) WHERE user_id = public._member_user() AND club_id = p_club_id;
-  IF NOT FOUND THEN RAISE EXCEPTION 'You are not a member of this club.' USING ERRCODE = '22023'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.member_links WHERE user_id = v_user AND club_id = p_club_id) THEN
+    RAISE EXCEPTION 'You are not a member of this club.' USING ERRCODE = '22023';
+  END IF;
+  -- At least one club stays On (with every club Off there would be nothing to see or clock).
+  IF NOT coalesce(p_on, true) AND NOT EXISTS (SELECT 1 FROM public.member_links WHERE user_id = v_user AND club_id <> p_club_id AND is_on) THEN
+    RAISE EXCEPTION 'Keep at least one club On. Switch another club On first.' USING ERRCODE = '22023';
+  END IF;
+  UPDATE public.member_links SET is_on = coalesce(p_on, true) WHERE user_id = v_user AND club_id = p_club_id;
 END;
 $$;
 
@@ -4570,6 +4639,7 @@ BEGIN
   RETURN jsonb_build_object('next_member_no', v_next, 'requests', coalesce((SELECT jsonb_agg(jsonb_build_object(
       'id', r.id, 'loft_name', r.loft_name, 'message', r.message, 'created_at', r.created_at,
       'full_name', pm.full_name, 'phone', pm.phone,
+      'same_loft', r.latitude IS NULL, 'latitude', coalesce(r.latitude, pm.latitude), 'longitude', coalesce(r.longitude, pm.longitude),
       'clubs', (SELECT string_agg(c.name, ', ' ORDER BY c.name) FROM public.member_links l JOIN public.clubs c ON c.id = l.club_id WHERE l.user_id = r.user_id)) ORDER BY r.created_at)
     FROM public.club_join_requests r JOIN public.app_profiles p ON p.id = r.user_id LEFT JOIN public.members pm ON pm.id = p.member_id
     WHERE r.club_id = v_club AND r.status = 'pending'), '[]'::jsonb));
@@ -4599,7 +4669,7 @@ BEGIN
     SELECT m.* INTO v_src FROM public.app_profiles p JOIN public.members m ON m.id = p.member_id WHERE p.id = v_req.user_id;
     INSERT INTO public.members (member_no, full_name, first_name, middle_name, last_name, loft_name, address, phone, latitude, longitude, club_id)
     VALUES (v_no, coalesce(v_src.full_name, v_req.loft_name), v_src.first_name, v_src.middle_name, v_src.last_name, v_req.loft_name,
-      v_src.address, v_src.phone, v_src.latitude, v_src.longitude, v_club)
+      v_src.address, v_src.phone, coalesce(v_req.latitude, v_src.latitude), coalesce(v_req.longitude, v_src.longitude), v_club)
     RETURNING id INTO v_member;
     INSERT INTO public.member_links (user_id, club_id, member_id) VALUES (v_req.user_id, v_club, v_member) ON CONFLICT DO NOTHING;
     UPDATE public.club_join_requests SET status = 'approved', decided_at = now(), decided_by = (SELECT auth.uid()), member_id = v_member WHERE id = v_req.id;
@@ -4612,10 +4682,128 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.member_my_clubs(), public.member_join_club(bigint, text, text), public.member_cancel_join(bigint),
+REVOKE ALL ON FUNCTION public.member_my_clubs(), public.member_join_club(bigint, text, text, numeric, numeric), public.member_cancel_join(bigint),
   public.member_set_club_on(bigint, boolean), public.admin_join_requests(), public.admin_decide_join_requests(bigint[], boolean, text[]) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.member_my_clubs(), public.member_join_club(bigint, text, text), public.member_cancel_join(bigint),
+GRANT EXECUTE ON FUNCTION public.member_my_clubs(), public.member_join_club(bigint, text, text, numeric, numeric), public.member_cancel_join(bigint),
   public.member_set_club_on(bigint, boolean), public.admin_join_requests(), public.admin_decide_join_requests(bigint[], boolean, text[]) TO authenticated;
+
+
+-- ============================================================================
+-- sticker-auto-race.sql
+-- ============================================================================
+-- AvilonX Clocking: sticker clocking without choosing a race.
+--
+-- Clocking → Sticker: the member only scans or types the scratch code. The
+-- server finds the race where that sticker is entered for this member, in any
+-- of their clubs (member-clubs.sql), and clocks it there with the server time.
+--   * A sticker in a club switched Off (Settings → My clubs) is refused.
+--   * A race not open, or not released yet, is refused with its name.
+--   * 10 wrong codes in 30 minutes pause sticker clocking for 30 minutes.
+-- The older submit_member_clock(race, code) stays for apps not reloaded yet.
+--
+-- Run after sticker-barcodes.sql and member-clubs.sql. Safe to run again.
+
+CREATE TABLE IF NOT EXISTS public.member_sticker_attempts (
+  user_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  failed integer NOT NULL DEFAULT 0,
+  window_start timestamptz NOT NULL DEFAULT now(),
+  locked_until timestamptz
+);
+ALTER TABLE public.member_sticker_attempts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.member_sticker_attempts FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.submit_member_sticker_clock(p_code text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_user uuid := (SELECT auth.uid());
+  v_code text := public.normalize_sticker_code(p_code);
+  v_all bigint[]; v_on bigint[];
+  v_entry public.race_entries%ROWTYPE; v_race public.races%ROWTYPE; v_club text;
+  v_clock public.clock_events%ROWTYPE; v_now timestamp without time zone;
+  v_try public.member_sticker_attempts%ROWTYPE;
+  v_limit constant integer := 10; v_window constant interval := interval '30 minutes';
+  v_message text;
+BEGIN
+  IF public.current_member_id() IS NULL THEN RAISE EXCEPTION 'Member account required.' USING ERRCODE = '42501'; END IF;
+  IF v_code IS NULL OR length(v_code) > 120 THEN RAISE EXCEPTION 'Scan or type the scratch code.' USING ERRCODE = '22023'; END IF;
+  -- Every member record of this login (all clubs) and the ones switched On.
+  IF to_regprocedure('public.current_member_all_ids()') IS NOT NULL THEN
+    EXECUTE 'SELECT public.current_member_all_ids(), public.current_member_ids()' INTO v_all, v_on;
+  ELSE
+    v_all := ARRAY[public.current_member_id()]; v_on := v_all;
+  END IF;
+
+  SELECT * INTO v_try FROM public.member_sticker_attempts WHERE user_id = v_user FOR UPDATE;
+  IF v_try.locked_until > now() THEN
+    RETURN jsonb_build_object('status', 'locked', 'message', format('Too many wrong codes. Sticker clocking is paused until %s. Ask your club to record this clocking.',
+      to_char(v_try.locked_until AT TIME ZONE 'Asia/Manila', 'HH12:MI AM')));
+  END IF;
+
+  -- The sticker among this member's entries (an open race first).
+  SELECT e.* INTO v_entry
+  FROM public.race_entries AS e
+  JOIN public.races AS r ON r.id = e.race_id
+  LEFT JOIN public.barcode_stickers AS s ON s.barcode_number = e.barcode
+  WHERE e.member_id = ANY(v_all)
+    AND (s.scratch_code = v_code OR (s.barcode_number IS NOT NULL AND s.scratch_code IS NULL AND e.barcode = v_code))
+  ORDER BY (r.status = 'open') DESC, (e.member_id = ANY(v_on)) DESC, r.release_at_utc DESC NULLS LAST, e.id DESC
+  LIMIT 1
+  FOR UPDATE OF e;
+
+  IF NOT FOUND THEN
+    -- The reference barcode (the sticker's own number) scanned by mistake: not a guess.
+    IF EXISTS (SELECT 1 FROM public.race_entries AS e JOIN public.races AS r ON r.id = e.race_id
+               JOIN public.barcode_stickers AS s ON s.barcode_number = e.barcode
+               WHERE e.member_id = ANY(v_all) AND e.barcode = v_code AND s.scratch_code IS NOT NULL AND r.status = 'open') THEN
+      RETURN jsonb_build_object('status', 'rejected', 'message', 'That is the reference barcode. Scan the clocking barcode on the right-hand piece of the sticker.');
+    END IF;
+    INSERT INTO public.member_sticker_attempts AS a (user_id, failed, window_start) VALUES (v_user, 1, now())
+    ON CONFLICT (user_id) DO UPDATE SET
+      failed = CASE WHEN a.window_start < now() - v_window THEN 1 ELSE a.failed + 1 END,
+      window_start = CASE WHEN a.window_start < now() - v_window THEN now() ELSE a.window_start END
+    RETURNING * INTO v_try;
+    IF v_try.failed >= v_limit THEN
+      UPDATE public.member_sticker_attempts SET locked_until = now() + v_window, failed = 0, window_start = now() WHERE user_id = v_user;
+      v_message := 'This code does not match a sticker registered to you in any race. Too many wrong codes: sticker clocking is paused for 30 minutes. Ask your club to record this clocking.';
+    ELSE
+      v_message := format('This code does not match a sticker registered to you in any race. %s tries left.', v_limit - v_try.failed);
+    END IF;
+    RETURN jsonb_build_object('status', 'rejected', 'message', v_message, 'tries_left', GREATEST(v_limit - v_try.failed, 0));
+  END IF;
+
+  SELECT * INTO v_race FROM public.races WHERE id = v_entry.race_id;
+  SELECT c.name INTO v_club FROM public.clubs AS c WHERE c.id = v_race.club_id;
+  IF NOT (v_entry.member_id = ANY(v_on)) THEN
+    RETURN jsonb_build_object('status', 'rejected', 'message', format('This sticker is entered in %s (%s), which is switched Off. Turn it On in Settings → My clubs, then try again.', v_race.name, v_club));
+  END IF;
+
+  -- Already clocked: its receipt (even after the race closed).
+  SELECT c.* INTO v_clock FROM public.clock_events AS c WHERE c.race_entry_id = v_entry.id;
+  IF FOUND THEN
+    RETURN jsonb_build_object('status', 'duplicate', 'message', 'This pigeon already has a receipt.', 'receipt_id', v_clock.id, 'received_at_utc', v_clock.received_at_utc,
+      'pigeon_ring', v_entry.pigeon_ring, 'barcode', v_entry.barcode, 'race', v_race.name, 'club_name', v_club)
+      || COALESCE(public._clock_receipt_details(v_entry.id, v_clock.id), '{}'::jsonb);
+  END IF;
+  IF v_race.status <> 'open' THEN
+    RETURN jsonb_build_object('status', 'rejected', 'message', format('This sticker is entered in %s (%s), which is not open for clocking.', v_race.name, v_club));
+  END IF;
+  v_now := clock_timestamp() AT TIME ZONE 'UTC';
+  IF v_race.release_at_utc IS NULL OR v_now <= v_race.release_at_utc THEN
+    RETURN jsonb_build_object('status', 'rejected', 'message', format('%s (%s) has not been released yet.', v_race.name, v_club));
+  END IF;
+
+  INSERT INTO public.clock_events (race_entry_id, pigeon_ring, received_at_utc, source, verification)
+  VALUES (v_entry.id, v_entry.pigeon_ring, v_now, 'barcode', 'provisional') RETURNING * INTO v_clock;
+  RETURN jsonb_build_object('status', 'accepted', 'message', format('Clocked in %s (%s). Server time recorded, provisional until the club verifies it.', v_race.name, v_club),
+    'receipt_id', v_clock.id, 'received_at_utc', v_clock.received_at_utc, 'pigeon_ring', v_entry.pigeon_ring, 'barcode', v_entry.barcode,
+    'race', v_race.name, 'club_name', v_club)
+    || COALESCE(public._clock_receipt_details(v_entry.id, v_clock.id), '{}'::jsonb);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.submit_member_sticker_clock(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.submit_member_sticker_clock(text) TO authenticated;
+
+NOTIFY pgrst, 'reload schema';
 
 
 -- ============================================================================

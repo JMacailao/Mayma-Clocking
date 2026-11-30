@@ -167,6 +167,18 @@ GRANT EXECUTE ON FUNCTION public.push_public_key(), public.push_subscribe(text, 
 GRANT EXECUTE ON FUNCTION public.push_save_keys(text, jsonb, text), public.push_keys(), public.push_take(bigint),
   public.push_done(bigint, text, text[]) TO service_role;
 
+-- The login of a member record in another club (member-clubs.sql), or null.
+CREATE OR REPLACE FUNCTION public._member_link_user(p_member_id bigint)
+RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v uuid;
+BEGIN
+  IF to_regclass('public.member_links') IS NULL THEN RETURN NULL; END IF;
+  EXECUTE 'SELECT user_id FROM public.member_links WHERE member_id = $1' INTO v USING p_member_id;
+  RETURN v;
+END;
+$$;
+REVOKE ALL ON FUNCTION public._member_link_user(bigint) FROM PUBLIC, anon, authenticated;
+
 -- ---- What sends a notification -----------------------------------------------------
 -- A pigeon is clocked: its owner, and the club's administrators and staff.
 CREATE OR REPLACE FUNCTION public._push_on_clock()
@@ -183,7 +195,9 @@ BEGIN
   v_seconds := CASE WHEN r.release_at_utc IS NOT NULL AND NEW.received_at_utc > r.release_at_utc THEN extract(epoch FROM NEW.received_at_utc - r.release_at_utc) END;
   v_detail := to_char(NEW.received_at_utc + interval '8 hours', 'HH12:MI:SS AM')
     || CASE WHEN v_seconds IS NOT NULL THEN ' · ' || to_char(e.distance_m * 60 / v_seconds, 'FM999,999,990.000') || ' m/min' ELSE '' END;
-  FOR v_user IN SELECT p.id FROM public.app_profiles AS p WHERE p.member_id = m.id AND p.role = 'member' AND p.is_active IS NOT FALSE LOOP
+  -- The member's login: by its first club record, or (member-clubs.sql) by a record in another club.
+  FOR v_user IN SELECT p.id FROM public.app_profiles AS p WHERE p.role = 'member' AND p.is_active IS NOT FALSE
+      AND (p.member_id = m.id OR (to_regclass('public.member_links') IS NOT NULL AND public._member_link_user(m.id) = p.id)) LOOP
     PERFORM public._push_queue(v_user, '🕊 ' || v_ring || ' was clocked', r.name || ' · ' || v_detail
       || CASE WHEN r.requires_show_up THEN E'\nBring it to the club for Show up before the race is closed.' ELSE '' END,
       'pages/member/history/index.html', 'clock-' || NEW.id);

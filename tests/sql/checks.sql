@@ -441,7 +441,7 @@ END $$;
 DO $$ DECLARE v_club bigint; v_race bigint; BEGIN
   SELECT id INTO v_club FROM public.clubs LIMIT 1;
   INSERT INTO public.races (name, release_location, release_latitude, release_longitude, status, club_id, release_at_utc)
-  VALUES ('Today Derby', 'Lipa', 13.9, 121.1, 'open', v_club, now() AT TIME ZONE 'UTC' - interval '1 hour') RETURNING id INTO v_race;
+  VALUES ('Today Derby', 'Lipa', 13.9, 121.1, 'open', v_club, ((date_trunc('day', now() AT TIME ZONE 'Asia/Manila') + interval '1 minute') AT TIME ZONE 'Asia/Manila') AT TIME ZONE 'UTC') RETURNING id INTO v_race;
   ASSERT EXISTS (SELECT 1 FROM public.public_races_today() WHERE race_name = 'Today Derby' AND clocked = 0), 'today''s race is listed';
   ASSERT has_function_privilege('anon', 'public.public_races_today()', 'EXECUTE'), 'visitors may read it';
   DELETE FROM public.races WHERE id = v_race;
@@ -627,7 +627,7 @@ DO $$ DECLARE v_club bigint; v_old bigint; v_today bigint; BEGIN
 END $$;
 
 -- Members in several clubs: join request, approval with a Member ID, On / Off.
-DO $$ DECLARE v_member uuid; v_adminb uuid; v_clubb bigint; v_raceb bigint; v_req jsonb; v_ids bigint[]; v_failed boolean; v_msg text; BEGIN
+DO $$ DECLARE v_member uuid; v_adminb uuid; v_clubb bigint; v_clubc bigint; v_adminc uuid; v_raceb bigint; v_req jsonb; v_ids bigint[]; v_failed boolean; v_msg text; BEGIN
   INSERT INTO public.clubs (name) VALUES ('Club B') RETURNING id INTO v_clubb;
   INSERT INTO auth.users (email) VALUES ('adminb@users.mayma.invalid') RETURNING id INTO v_adminb;
   INSERT INTO public.app_profiles (id, role, username, club_id, is_active) VALUES (v_adminb, 'admin', 'adminb', v_clubb, true);
@@ -661,6 +661,66 @@ DO $$ DECLARE v_member uuid; v_adminb uuid; v_clubb bigint; v_raceb bigint; v_re
   v_msg := NULL; BEGIN PERFORM public.submit_member_clock(v_raceb, '000000'); EXCEPTION WHEN others THEN v_msg := SQLERRM; END;
   ASSERT v_msg LIKE '%switched off in Settings%', 'Off: clocking refused (' || coalesce(v_msg, 'no error') || ')';
   PERFORM public.member_set_club_on(v_clubb, true);
+  -- The first club Off: the member's own records stay readable (Settings keeps working).
+  PERFORM public.member_set_club_on((SELECT club_id FROM public.members WHERE member_no = '161'), false);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  ASSERT (SELECT count(*) FROM public.members WHERE member_no = '161') = 1, 'own first-club record still readable while Off';
+  ASSERT (SELECT count(*) FROM public.clubs WHERE id = (SELECT club_id FROM public.members WHERE member_no = '161')) = 1, 'own club name still readable while Off';
+  EXECUTE 'RESET ROLE';
+  -- At least one club stays On.
+  v_failed := false; BEGIN PERFORM public.member_set_club_on(v_clubb, false); EXCEPTION WHEN invalid_parameter_value THEN v_failed := true; END;
+  ASSERT v_failed, 'the last club On cannot be switched Off';
+  PERFORM public.member_set_club_on((SELECT club_id FROM public.members WHERE member_no = '161'), true);
+  -- Season standings: the member can choose Club B.
+  ASSERT (public.season_standings(NULL, v_clubb)->>'club_id')::bigint = v_clubb AND jsonb_array_length(public.season_standings(NULL, NULL)->'clubs') = 2, 'standings for either club';
+  ASSERT (public.season_standings(NULL, 999999)->>'club_id')::bigint <> 999999, 'not for a club the member is not in';
+  -- A different loft: its location goes with the request and onto the new member record.
+  INSERT INTO public.clubs (name) VALUES ('Club C') RETURNING id INTO v_clubc;
+  v_failed := false; BEGIN PERFORM public.member_join_club(v_clubc, 'Lipa Loft', '', 13.94, NULL); EXCEPTION WHEN invalid_parameter_value THEN v_failed := true; END;
+  ASSERT v_failed, 'latitude without longitude is refused';
+  PERFORM public.member_join_club(v_clubc, 'Lipa Loft', '', 13.9411, 121.1631);
+  INSERT INTO auth.users (email) VALUES ('adminc@users.mayma.invalid') RETURNING id INTO v_adminc;
+  INSERT INTO public.app_profiles (id, role, username, club_id, is_active) VALUES (v_adminc, 'admin', 'adminc', v_clubc, true);
+  PERFORM set_config('request.jwt.claim.sub', v_adminc::text, true);
+  v_req := public.admin_join_requests();
+  ASSERT (v_req->'requests'->0->>'same_loft')::boolean = false AND (v_req->'requests'->0->>'latitude')::numeric = 13.9411, 'admin sees the different loft: ' || v_req::text;
+  PERFORM public.admin_decide_join_requests(ARRAY[(v_req->'requests'->0->>'id')::bigint], true, ARRAY['1']);
+  ASSERT EXISTS (SELECT 1 FROM public.members WHERE club_id = v_clubc AND latitude = 13.9411 AND longitude = 121.1631), 'new member record at the new loft';
+  -- Notifications for clocks in another club reach the member's login.
+  ASSERT public._member_link_user((SELECT id FROM public.members WHERE club_id = v_clubb AND member_no = '101')) = v_member, 'second-club record leads to the login';
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+END $$;
+
+-- Sticker clocking without choosing a race: the server finds it from the sticker.
+DO $$ DECLARE v_user uuid; v_entry bigint; v_race bigint; v_club bigint; r jsonb; i int; BEGIN
+  SELECT e.id, e.race_id INTO v_entry, v_race FROM public.race_entries e WHERE e.barcode = '222';
+  SELECT club_id INTO v_club FROM public.races WHERE id = v_race;
+  SELECT p.id INTO v_user FROM public.app_profiles p JOIN public.members m ON m.id = p.member_id WHERE m.member_no = '161' AND m.club_id = v_club;
+  DELETE FROM public.clock_events WHERE race_entry_id = v_entry;
+  UPDATE public.races SET status = 'open', release_at_utc = (now() AT TIME ZONE 'UTC') + interval '1 hour', end_date = current_date + 3 WHERE id = v_race;
+  PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
+  r := public.submit_member_sticker_clock('222');
+  ASSERT r->>'status' = 'rejected' AND r->>'message' LIKE '%not been released yet%', 'not released yet: ' || r::text;
+  UPDATE public.races SET release_at_utc = (now() AT TIME ZONE 'UTC') - interval '1 hour' WHERE id = v_race;
+  r := public.submit_member_sticker_clock('222');
+  ASSERT r->>'status' = 'accepted' AND r->>'club_name' = 'Test club' AND r->>'race' IS NOT NULL, 'clocked in the race found from the sticker: ' || r::text;
+  ASSERT (public.submit_member_sticker_clock('222'))->>'status' = 'duplicate', 'second time: the receipt';
+  -- Its club switched Off: refused (needs a second club On).
+  IF to_regclass('public.member_links') IS NOT NULL AND (SELECT count(*) FROM public.member_links WHERE user_id = v_user AND is_on) > 1 THEN
+    DELETE FROM public.clock_events WHERE race_entry_id = v_entry;
+    PERFORM public.member_set_club_on(v_club, false);
+    r := public.submit_member_sticker_clock('222');
+    ASSERT r->>'status' = 'rejected' AND r->>'message' LIKE '%switched Off%', 'club Off: refused: ' || r::text;
+    PERFORM public.member_set_club_on(v_club, true);
+  END IF;
+  -- Wrong codes: 10, then a 30-minute pause.
+  FOR i IN 1 .. 9 LOOP r := public.submit_member_sticker_clock('NOPE' || i); END LOOP;
+  ASSERT r->>'status' = 'rejected' AND (r->>'tries_left')::int = 1, '1 try left: ' || r::text;
+  r := public.submit_member_sticker_clock('NOPE10');
+  ASSERT r->>'message' LIKE '%paused for 30 minutes%', 'paused: ' || r::text;
+  ASSERT (public.submit_member_sticker_clock('222'))->>'status' = 'locked', 'even the right code waits while paused';
+  DELETE FROM public.member_sticker_attempts;
+  DELETE FROM public.clock_events WHERE race_entry_id = v_entry;
   PERFORM set_config('request.jwt.claim.sub', '', true);
 END $$;
 

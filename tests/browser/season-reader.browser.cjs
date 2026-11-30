@@ -1,6 +1,6 @@
 // Member dashboard: loft reader status with taps waiting; Results: season standings.
 module.exports = async (page, { open, check, sample, OUT }) => {
-  const standings = `F.rpc.season_standings=a=>({year:a.p_year||2026,races:3,years:[2026,2025],
+  const standings = `F.rpc.season_standings=a=>({year:a.p_year||2026,club_id:a.p_club_id||1,clubs:[{club_id:1,club_name:'JMB Club'},{club_id:2,club_name:'Lipa Flyers'}],races:3,years:[2026,2025],
     lofts:[{member_id:7,full_name:'Juan Dela Cruz',loft_name:'Blue Sky Loft',member_no:'M-01',points:27,wins:2,races:3,birds_clocked:5,best_speed:1125.4},{member_id:8,full_name:'Maria Santos',loft_name:'Sea Breeze Loft',member_no:'M-02',points:18,wins:1,races:2,birds_clocked:3,best_speed:1011.1}],
     aces:[{ring:'PH-2',member_id:8,full_name:'Maria Santos',loft_name:'Sea Breeze Loft',races:2,average_speed:1005.2,best_speed:1011.1,best_place:1}]});`;
   await open('/repo/pages/member/dashboard/page.js', sample + `F.identity={profile:{role:'member',member_id:8,username:'ana',club_id:1}};
@@ -19,5 +19,7 @@ module.exports = async (page, { open, check, sample, OUT }) => {
   check(await page.locator('.season-table tr.is-mine').count() === 2, 'the member\'s own loft and bird are highlighted');
   await page.selectOption('[data-season-year]', '2025'); await page.waitForTimeout(300);
   check(await page.evaluate(() => window.FAKE.ops.filter(o => o[1] === 'season_standings').at(-1)[2].p_year) === 2025, 'choosing a year reloads it');
+  await page.selectOption('[data-season-club]', '2'); await page.waitForTimeout(300);
+  check(await page.evaluate(() => window.FAKE.ops.filter(o => o[1] === 'season_standings').at(-1)[2].p_club_id) === 2, 'a member in two clubs picks the club');
   await page.locator('[data-season]').screenshot({ path: `${OUT}/season-standings.png` });
 };

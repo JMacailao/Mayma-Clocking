@@ -22,14 +22,24 @@ $$;
 REVOKE ALL ON FUNCTION public.member_reader_status() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.member_reader_status() TO authenticated;
 
-CREATE OR REPLACE FUNCTION public.season_standings(p_year integer DEFAULT NULL)
+-- p_club_id: for a member in several clubs (member-clubs.sql), which of their
+-- clubs; club admins and staff always get their own club.
+DROP FUNCTION IF EXISTS public.season_standings(integer);
+CREATE OR REPLACE FUNCTION public.season_standings(p_year integer DEFAULT NULL, p_club_id bigint DEFAULT NULL)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
   v_club bigint := public.current_club_id();
   v_year integer := coalesce(p_year, extract(year FROM now() AT TIME ZONE 'Asia/Manila')::integer);
-  v_out jsonb;
+  v_out jsonb; v_clubs jsonb := '[]'::jsonb; v_mine bigint[] := '{}';
 BEGIN
   IF v_club IS NULL THEN RAISE EXCEPTION 'Sign in with a club account.' USING ERRCODE = '42501'; END IF;
+  -- A member: every club they belong to can be chosen.
+  IF public.current_member_id() IS NOT NULL AND to_regprocedure('public.current_member_all_ids()') IS NOT NULL THEN
+    EXECUTE 'SELECT public.current_member_all_ids()' INTO v_mine;
+    SELECT coalesce(jsonb_agg(jsonb_build_object('club_id', c.id, 'club_name', c.name) ORDER BY c.id = v_club DESC, c.name), '[]'::jsonb) INTO v_clubs
+      FROM public.clubs AS c WHERE c.id IN (SELECT m.club_id FROM public.members AS m WHERE m.id = ANY(v_mine));
+    IF p_club_id IS NOT NULL AND EXISTS (SELECT 1 FROM jsonb_array_elements(v_clubs) AS x WHERE (x->>'club_id')::bigint = p_club_id) THEN v_club := p_club_id; END IF;
+  END IF;
   WITH counted AS (
     SELECT r.id AS race_id, m.id AS member_id, m.full_name, m.loft_name, m.member_no,
       coalesce(e.pigeon_ring, k.pigeon_ring) AS ring,
@@ -61,7 +71,7 @@ BEGIN
     FROM ranked GROUP BY ring, member_id HAVING count(*) >= 2
   )
   SELECT jsonb_build_object(
-    'year', v_year,
+    'year', v_year, 'club_id', v_club, 'clubs', v_clubs,
     'races', (SELECT count(DISTINCT race_id) FROM counted),
     'lofts', coalesce((SELECT jsonb_agg(to_jsonb(l) - 'id' || jsonb_build_object('member_id', l.id, 'best_speed', round(l.best_speed, 3)) ORDER BY l.points DESC, l.wins DESC, l.best_speed DESC) FROM lofts AS l), '[]'::jsonb),
     'aces', coalesce((SELECT jsonb_agg(jsonb_build_object('ring', a.ring, 'member_id', a.member_id, 'full_name', a.full_name, 'loft_name', a.loft_name, 'races', a.races,
@@ -72,7 +82,7 @@ BEGIN
   RETURN v_out;
 END;
 $$;
-REVOKE ALL ON FUNCTION public.season_standings(integer) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.season_standings(integer) TO authenticated;
+REVOKE ALL ON FUNCTION public.season_standings(integer, bigint) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.season_standings(integer, bigint) TO authenticated;
 
 NOTIFY pgrst, 'reload schema';
