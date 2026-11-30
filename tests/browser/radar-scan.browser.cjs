@@ -32,16 +32,14 @@ module.exports = async (page, { open, check, sample, OUT }) => {
   // Member page on a phone, with a keyboard-type USB reader.
   await open('/repo/pages/member/clocking/page.js', sample + `F.identity={profile:{role:'member',member_id:7,club_id:1}};F.rpc.submit_member_nfc_clock=a=>({status:'accepted',message:'Clocked.',pigeon_ring:'PH-1',race:'Batangas Derby',received_at_utc:new Date().toISOString(),receipt_id:91});`, { viewport: { width: 390, height: 844 } });
   await page.click('[data-clock-tab="eclock"]'); // scanning is on the Eclock tab
+  // Members: Start scanning opens the "Ready to Scan" sheet (not the radar).
   await page.click('[data-radar-open]');
-  const phone = page.locator('dialog.radar-scan');
-  check(await phone.evaluate(d => d.open), 'member: Start scanning opens the radar');
+  const sheet = page.locator('dialog.nfc-sheet');
+  check(await sheet.evaluate(d => d.open) && !(await page.locator('dialog.radar-scan').evaluate(d => d.open).catch(() => false)), 'member: Start scanning opens the Ready to Scan sheet');
   await page.keyboard.type('843519DB', { delay: 5 }); await page.keyboard.press('Enter');
-  await page.waitForSelector('dialog.radar-scan [data-radar-list] li.is-success', { timeout: 5000 }).catch(() => {});
-  check(/PH-1/.test(await phone.locator('[data-radar-list]').innerText()), 'member: a keyboard-type reader\'s tap shows on the radar');
-  check(!(await page.locator('dialog.receipt-dialog, [data-receipt-dialog]').first().evaluate(d => d.open).catch(() => false)), 'the receipt pop-up does not cover the radar');
-  const scope = await phone.locator('[data-radar-scope]').boundingBox();
-  check(scope && scope.width > 250 && scope.x >= 0 && scope.x + scope.width <= 391, `radar fits a phone (${JSON.stringify(scope)})`);
-  await page.waitForTimeout(600); await page.screenshot({ path: `${OUT}/radar-phone.png` });
-  await page.click('[data-radar-back]');
-  check(!(await phone.evaluate(d => d.open)), 'member: Back closes it');
+  await page.waitForFunction(() => /Scan Complete/.test(document.querySelector('dialog.nfc-sheet h2')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
+  check(/PH-1/.test(await sheet.innerText()), 'member: a keyboard-type reader\'s tap clocks the bird and shows on the sheet');
+  check(!(await page.locator('[data-receipt-dialog]').first().evaluate(d => d.open).catch(() => false)), 'the receipt pop-up does not cover the sheet');
+  await page.click('[data-sheet-done]');
+  check(!(await sheet.evaluate(d => d.open)), 'member: Done closes it');
 };
