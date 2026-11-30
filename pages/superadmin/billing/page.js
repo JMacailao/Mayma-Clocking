@@ -99,10 +99,9 @@ export async function render(view) {
     panel.querySelectorAll('[data-print]').forEach(button => button.onclick = async () => {
       const bill = list.find(b => String(b.id) === button.dataset.print); if (!bill) return;
       const withList = confirm('Add the list of encoded birds to the printout?');
-      const win = window.open('', '_blank');  // opened before waiting, so the browser allows it
       let entries = null;
       if (withList) { const { data } = await supabase.rpc('billing_entries', { p_club_id: clubId, p_start: bill.start_date, p_end: bill.end_date }); entries = (data || []).filter(e => Number(e.bill_id) === Number(bill.id)); }
-      try { printBill({ bill, clubName: club.club_name, entries }, win); } catch (error) { message(error.message, 'error'); }
+      try { await printBill({ bill, clubName: club.club_name, entries }); } catch (error) { message(error.message, 'error'); }
     });
     panel.querySelector('[data-save-price]').onclick = () => rpc('superadmin_set_bird_price', { p_club_id: clubId, p_price: Number(panel.querySelector('[data-price]').value) }, 'Price saved.');
     panel.querySelector('[data-send-warning]').onclick = () => rpc('superadmin_send_warning', { p_club_id: clubId, p_message: panel.querySelector('[data-warning-text]').value, p_bill_id: unpaid[0]?.id ?? null }, 'Warning sent. It pops up on the club admin\'s screen.');
