@@ -2160,3 +2160,7 @@ body:is([data-view="clocking"],[data-view="member-clocking"]) .topbar::after{bac
 .nfc-sheet-button.is-main:hover{background:#0074e8}
 .nfc-sheet-button:focus-visible{outline:3px solid #0a84ff66;outline-offset:2px}
 @media (min-width:721px){.nfc-sheet{inset:auto 0 32px 0;margin:0 auto}}
+.entry-edit-dialog{width:min(520px,calc(100vw - 24px));border:0;border-radius:20px;padding:22px;box-shadow:0 24px 60px rgba(15,23,42,.3)}
+.entry-edit-dialog h3{margin:0 0 6px;grid-column:1/-1}
+.entry-edit-dialog .form-actions,.entry-edit-dialog .entry-remarks,.entry-edit-dialog p{grid-column:1/-1}
+.entry-locked{white-space:nowrap}
