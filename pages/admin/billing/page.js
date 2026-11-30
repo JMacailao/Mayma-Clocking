@@ -27,10 +27,9 @@ export async function render(view) {
   view.querySelectorAll('[data-print]').forEach(button => button.onclick = async () => {
     const bill = list.find(b => String(b.id) === button.dataset.print); if (!bill) return;
     const withList = confirm('Add the list of encoded birds to the printout?');
-    const win = window.open('', '_blank');
     let entries = null;
     if (withList) { const { data } = await supabase.rpc('billing_entries', { p_club_id: null, p_start: bill.start_date, p_end: bill.end_date }); entries = (data || []).filter(e => Number(e.bill_id) === Number(bill.id)); }
-    try { printBill({ bill, clubName: status.club_name, entries }, win); } catch (printError) { message(printError.message, 'error'); }
+    try { await printBill({ bill, clubName: status.club_name, entries }); } catch (printError) { message(printError.message, 'error'); }
   });
   await loadBirds();
 }

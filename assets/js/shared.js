@@ -148,3 +148,28 @@ export async function sendEmailConfirm(memberId){
   if(error){let detail='';try{detail=(await error.context?.json?.())?.error||'';}catch{/* no details */}return ` Confirmation email not sent: ${detail||'password reset by email is not set up yet (see docs/PASSWORD-RESET.md).'}`;}
   return data?.confirmed?` ${data.email} is already confirmed.`:` A confirmation link was sent to ${data?.email||'the email'}; it must be opened before password resets can use it.`;
 }
+
+// Prints a full HTML document without opening a new tab: it is put in a hidden
+// frame on this page, its pictures are loaded, then the print dialog opens.
+export function printHtml(html){
+  return new Promise((resolve,reject)=>{
+    document.querySelector('iframe[data-print-frame]')?.remove();
+    const frame=document.createElement('iframe');
+    frame.dataset.printFrame='';frame.setAttribute('aria-hidden','true');frame.tabIndex=-1;
+    frame.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0;pointer-events:none';
+    document.body.append(frame);
+    const doc=frame.contentDocument;
+    if(!doc){frame.remove();reject(new Error('Printing is not available in this browser.'));return;}
+    doc.open();doc.write(html);doc.close();
+    const ready=async()=>{
+      try{
+        await Promise.all([...doc.images].map(img=>img.complete?null:new Promise(done=>{img.onload=img.onerror=done;})));
+        if(doc.fonts?.ready)await doc.fonts.ready;
+        const win=frame.contentWindow;
+        win.addEventListener('afterprint',()=>setTimeout(()=>frame.remove(),500));
+        win.focus();win.print();resolve();
+      }catch(error){frame.remove();reject(error);}
+    };
+    if(doc.readyState==='complete')setTimeout(ready,50);else frame.addEventListener('load',()=>setTimeout(ready,50),{once:true});
+  });
+}

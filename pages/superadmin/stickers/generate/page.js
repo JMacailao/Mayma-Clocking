@@ -1,4 +1,4 @@
-import { supabase, message, authError } from '../../../../assets/js/shared.js';
+import { supabase, message, authError, printHtml } from '../../../../assets/js/shared.js';
 import { loadBarcodeRenderer, barcodePngDataUrl, stickerGroups, stickerSheetTable, wordStickerDocument, stickerPreviewCell, drawStickerPreviews, stickerPreviewStyle, stickerBarcodeValue, STICKER_BARCODE, DEFAULT_STICKER_LABEL, stickerLogoDataUrl, stickerLayout, stickerMinimumWidths, DEFAULT_STICKER_SIZE, STICKER_SIZE_PRESETS } from '../shared.js';
 
 // Sizes are shown and entered in centimetres, e.g. 6.3 or 0.5.
@@ -109,5 +109,6 @@ export async function render(view){
     return wordStickerDocument(pages,stickerLabelText(),await stickerLogoDataUrl(),sheetLayout);
   };
   view.querySelector('[data-export-word]').onclick=async event=>{const button=event.currentTarget;button.disabled=true;button.textContent='Preparing Word…';try{const html=await buildDocument(),blob=new Blob(['\ufeff',html],{type:'application/msword;charset=utf-8'}),link=document.createElement('a'),objectUrl=URL.createObjectURL(blob);link.href=objectUrl;link.download=`avilonx-stickers-${new Date().toISOString().slice(0,10)}.doc`;link.click();URL.revokeObjectURL(objectUrl);message('Word sticker sheet downloaded. Open it in Word and print on A4 label paper.','success');}catch(error){message(error.message,'error');}finally{button.disabled=false;button.textContent='Export Word';}};
-  view.querySelector('[data-print-stickers]').onclick=async event=>{const button=event.currentTarget,printWindow=window.open('','_blank');if(!printWindow){message('Allow pop-ups to open the print sheet. You can export Word instead.','error');return;}button.disabled=true;button.textContent='Preparing…';try{const html=await buildDocument();printWindow.onload=()=>setTimeout(()=>printWindow.print(),250);printWindow.document.open();printWindow.document.write(html);printWindow.document.close();}catch(error){printWindow.close();message(error.message,'error');}finally{button.disabled=false;button.textContent='Print';}};
+  // Printed from this page (no new tab).
+  view.querySelector('[data-print-stickers]').onclick=async event=>{const button=event.currentTarget;button.disabled=true;button.textContent='Preparing…';try{await printHtml(await buildDocument());}catch(error){message(error.message,'error');}finally{button.disabled=false;button.textContent='Print';}};
 }

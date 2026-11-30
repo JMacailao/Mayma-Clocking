@@ -1,6 +1,6 @@
 // Billing helpers shared by the Super Admin and club admin Billing pages:
 // Philippine dates, money, and the printable statement / invoice.
-import { escapeHTML, formatDate } from './shared.js';
+import { escapeHTML, formatDate, printHtml } from './shared.js';
 
 export const phToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
 const shift = (iso, days) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
@@ -28,7 +28,7 @@ export function bindDateFilter(root, onChange) {
 }
 
 // Printable statement (not settled) or invoice (settled), optionally with the bird list.
-export function printBill({ bill, clubName, entries = null }, openedWindow = null) {
+export function printBill({ bill, clubName, entries = null }) {
   const paid = Boolean(bill.settled_at), title = paid ? `Invoice ${bill.invoice_no}` : 'Billing statement';
   const rows = entries ? entries.map((e, i) => `<tr><td>${i + 1}</td><td>${escapeHTML(formatDate(e.encoded_at))}</td><td>${escapeHTML(e.race_name || '')}</td><td>${escapeHTML(e.member_no || '')} ${escapeHTML(e.member_name || '')}</td><td>${escapeHTML(e.pigeon_ring || '')}</td><td>${e.deleted ? 'Deleted (billed)' : ''}</td><td class="r">${money(e.price)}</td></tr>`).join('') : '';
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHTML(title)} · ${escapeHTML(clubName)}</title><style>
@@ -52,11 +52,8 @@ export function printBill({ bill, clubName, entries = null }, openedWindow = nul
   <p class="note">Billing is per bird encoded in a race entry. Practice races are free. Payments are non-refundable; deleted entries stay billed.</p>
   ${entries ? `<h2>Birds encoded (${entries.length})</h2><table><thead><tr><th>#</th><th>Encoded</th><th>Race</th><th>Member</th><th>Ring</th><th></th><th class="r">Price</th></tr></thead><tbody>${rows}</tbody></table>` : ''}
   </body></html>`;
-  const win = openedWindow || window.open('', '_blank');
-  if (!win) throw new Error('The browser blocked the new window. Allow pop-ups for AvilonX, then try again.');
-  win.document.open(); win.document.write(html); win.document.close();
-  win.addEventListener('load', () => setTimeout(() => win.print(), 300));
-  return win;
+  // Printed from this page (no new tab).
+  return printHtml(html);
 }
 
 // The encoded birds (deleted ones stay, marked billed).

@@ -3,7 +3,10 @@
 // the closed-club lock screen.
 module.exports = async (page, { open, app, check, BASE, sample, toast }) => {
   const rpcs = name => page.evaluate(n => window.FAKE.ops.filter(o => o[0] === 'rpc' && o[1] === n).map(o => o[2]), name);
-  await page.addInitScript(() => { window.__printed = []; window.open = () => ({ document: { open() {}, write(h) { window.__printed.push(h); }, close() {} }, addEventListener() {}, print() {}, close() {} }); });
+  // Printing happens in a hidden frame on the page; a new tab (window.open) must not be used.
+  await page.addInitScript(() => { window.__opened = 0; window.open = () => { window.__opened++; return null; }; });
+  const lastPrinted = () => page.waitForFunction(() => document.querySelector('iframe[data-print-frame]')?.contentDocument?.body?.innerHTML.length > 50, null, { timeout: 5000 }).catch(() => {})
+    .then(() => page.evaluate(() => document.querySelector('iframe[data-print-frame]')?.contentDocument?.documentElement.outerHTML || ''));
   const summary = `F.rpc.superadmin_billing_summary=[{club_id:1,club_name:'JMB Club',bird_price:5,birds:700,deleted:3,amount:3500,unbilled:120,unbilled_amount:600,unpaid_bills:1,unpaid_amount:2100,is_closed:false,closed_reason:null,open_warnings:1},{club_id:2,club_name:'Lipa Flyers',bird_price:5,birds:50,deleted:0,amount:250,unbilled:0,unbilled_amount:0,unpaid_bills:0,unpaid_amount:0,is_closed:true,closed_reason:'Unpaid',open_warnings:0}];
     F.rpc.billing_bills=[{id:11,club_id:1,start_date:'2026-11-01',end_date:'2026-11-15',birds:420,amount:2100,created_at:'2026-11-16T01:00:00Z',settled_at:null},{id:10,club_id:1,start_date:'2026-10-01',end_date:'2026-10-31',birds:600,amount:3000,created_at:'2026-11-01T01:00:00Z',settled_at:'2026-11-02T01:00:00Z',paid_on:'2026-11-02',pay_method:'GCash',pay_reference:'REF9',invoice_no:'AVX-2026-0001'}];
     F.rpc.superadmin_billing_warnings=[{id:1,message:'Please pay',created_at:'2026-11-20T01:00:00Z',seen_at:null}];F.rpc.superadmin_billing_log=[];
@@ -39,11 +42,12 @@ module.exports = async (page, { open, app, check, BASE, sample, toast }) => {
   check(closed?.p_closed === true && /Unpaid bill/.test(closed.p_reason), `close account ${JSON.stringify(closed)}`);
   page.once('dialog', d => d.accept());
   await page.click('[data-print="10"]'); await page.waitForTimeout(400);
-  const printed = await page.evaluate(() => window.__printed.at(-1) || '');
+  const printed = await lastPrinted();
+  check(await page.evaluate(() => window.__opened) === 0, 'printing opens no new tab');
   check(/INVOICE/.test(printed) && /AVX-2026-0001/.test(printed) && /PAID/.test(printed) && /Oct 1, 2026 – Oct 31, 2026/.test(printed) && /Birds encoded \(0\)/.test(printed), 'settled bill prints the invoice (with its bird list)');
   page.once('dialog', d => d.dismiss());
   await page.click('[data-print="11"]'); await page.waitForTimeout(300);
-  check(/BILLING STATEMENT/.test(await page.evaluate(() => window.__printed.at(-1))) && /NOT SETTLED/.test(await page.evaluate(() => window.__printed.at(-1))), 'unsettled bill prints a statement');
+  { const again = await lastPrinted(); check(/BILLING STATEMENT/.test(again) && /NOT SETTLED/.test(again), 'unsettled bill prints a statement'); }
 
   // Club admin.
   await open('/repo/pages/admin/billing/page.js', summary + `F.rpc.club_billing_status={club_id:1,club_name:'JMB Club',bird_price:5,unpaid_bills:1,unpaid_amount:2100,unbilled:120,unbilled_amount:600};`);
