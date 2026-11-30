@@ -26,4 +26,8 @@ module.exports = async (page, { open, app, check, sample, BASE, REPO, OUT }) => 
   await page.goto(`${BASE}/repo/pages/member/dashboard/index.html`); await page.waitForSelector('.member-bottom-nav');
   check(await page.locator('.topbar [data-club-logo] img').getAttribute('src') === 'https://storage.test/club-logos/1/1.png' && await page.locator('.topbar [data-club-logo]').isVisible(), 'top bar shows the club logo');
   await page.locator('.topbar').screenshot({ path: `${OUT}/club-logo-topbar.png` });
+  check((await page.locator('.topbar [data-club-logo]').boundingBox()).width >= 44, 'the club logo is big in the header');
+  await page.setViewportSize({ width: 1300, height: 800 }); await page.waitForTimeout(200);
+  check((await page.locator('.topbar [data-club-logo]').boundingBox()).width >= 60, 'bigger on a computer');
+  await page.locator('.topbar').screenshot({ path: `${OUT}/club-logo-topbar-desktop.png` });
 };
