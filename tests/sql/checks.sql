@@ -748,4 +748,31 @@ DO $$ DECLARE v_admin uuid := (SELECT id FROM public.app_profiles WHERE username
   PERFORM set_config('request.jwt.claim.sub', '', true);
 END $$;
 
+-- Bonded birds only, per race: off = any pigeon by ring number; locked once released.
+DO $$ DECLARE v_admin uuid := (SELECT id FROM public.app_profiles WHERE username = 'logoadmin'); v_club bigint; v_race bigint; v_member bigint; v_failed boolean; v_id bigint; BEGIN
+  SELECT club_id INTO v_club FROM public.app_profiles WHERE id = v_admin;
+  SELECT id INTO v_member FROM public.members WHERE club_id = v_club ORDER BY id LIMIT 1;
+  INSERT INTO public.races (club_id, name, release_location, release_latitude, release_longitude, status)
+    VALUES (v_club, 'Bonding toss', 'Lipa', 13.94, 121.16, 'draft') RETURNING id INTO v_race;
+  ASSERT (SELECT requires_bonding FROM public.races WHERE id = v_race), 'bonded birds only by default';
+  INSERT INTO public.barcode_stickers (barcode_number, source) VALUES ('BOND-OFF-1', 'manual') ON CONFLICT DO NOTHING;
+  v_failed := false; BEGIN INSERT INTO public.race_entries (race_id, member_id, pigeon_ring, barcode, distance_m) VALUES (v_race, v_member, 'PHA-FREE-1', 'BOND-OFF-1', 1000); EXCEPTION WHEN OTHERS THEN v_failed := SQLERRM LIKE '%bonded bird%'; END;
+  ASSERT v_failed, 'ticked: an unbonded pigeon is refused';
+  PERFORM set_config('request.jwt.claim.sub', v_admin::text, true);
+  SET LOCAL ROLE authenticated;
+  UPDATE public.races SET requires_bonding = false WHERE id = v_race;
+  RESET ROLE;
+  INSERT INTO public.race_entries (race_id, member_id, pigeon_ring, barcode, distance_m) VALUES (v_race, v_member, ' pha-free-1 ', 'BOND-OFF-1', 1000) RETURNING id INTO v_id;
+  ASSERT (SELECT pigeon_ring FROM public.race_entries WHERE id = v_id) = 'PHA-FREE-1', 'unticked: any pigeon by ring number';
+  v_failed := false; BEGIN INSERT INTO public.race_entries (race_id, member_id, pigeon_ring, distance_m) VALUES (v_race, v_member, 'PHA-FREE-2', 1000); EXCEPTION WHEN OTHERS THEN v_failed := SQLERRM LIKE '%sticker or NFC tag%'; END;
+  ASSERT v_failed, 'unticked: still needs a sticker or NFC tag';
+  UPDATE public.races SET release_at_utc = (now() AT TIME ZONE 'UTC') + interval '1 day' WHERE id = v_race;
+  SET LOCAL ROLE authenticated;
+  v_failed := false; BEGIN UPDATE public.races SET requires_bonding = true WHERE id = v_race; EXCEPTION WHEN OTHERS THEN v_failed := SQLERRM LIKE '%released%'; END;
+  ASSERT v_failed, 'released: the checkbox is locked';
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  DELETE FROM public.race_entries WHERE race_id = v_race; DELETE FROM public.races WHERE id = v_race;
+END $$;
+
 SELECT 'All database checks passed.' AS result;

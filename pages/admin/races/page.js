@@ -48,6 +48,7 @@ export async function render(view) {
         <div class="field schedule-release">${lbl('clock','Official release')}<input name="release_date" type="hidden"><input name="release_time" type="hidden"><button class="schedule-release-box" type="button" data-apply-release aria-label="Apply release date &amp; time"><span>${icon('calendar')}<span data-release-date>Set date</span></span><span>${icon('clock')}<span data-release-time>Set time</span></span></button><small class="small" data-release-text>Not set · Philippine time. You can save without it; it is needed to open the race.</small></div>
         <div class="field">${lbl('tag','RFID tag expiry')}<div class="schedule-form-pair"><select name="nfc_expiry_days" aria-label="RFID tag expiry"><option value="">No expiry</option><option value="1">1 day</option><option value="2">2 days</option><option value="3">3 days</option><option value="5">5 days</option><option value="7">7 days</option><option value="14">14 days</option><option value="custom">Custom…</option></select><input name="nfc_expiry_custom" type="number" min="1" max="365" step="1" inputmode="numeric" placeholder="Days" aria-label="RFID tag expiry in days" hidden></div><p class="schedule-info">${icon('info')}From release. Then RFID tags stop clocking.</p></div>
         <label class="schedule-practice schedule-showup"><input type="checkbox" name="requires_show_up" checked><span><strong>Show up needed</strong></span>${PIGEON}</label>
+        <label class="schedule-practice schedule-bonding" title="Ticked: only bonded birds can be entered. Unticked: any pigeon by ring number with its sticker or NFC tag. Locked once the race has a release date and time."><input type="checkbox" name="requires_bonding" checked><span><strong>Bonded birds only</strong></span></label>
         <label class="schedule-practice"><input type="checkbox" name="is_practice"><span><strong>Practice race</strong></span>${RACEFLAG}</label>
         <div class="schedule-form-actions"><button class="button primary schedule-save" type="submit" data-save-schedule>${icon('save')}<span data-save-label>Save schedule</span></button><button class="button secondary" type="button" data-cancel-editor>Cancel</button><button class="button danger-button" type="button" data-delete-race hidden>Delete race</button></div>
       </form>
@@ -107,10 +108,10 @@ export async function render(view) {
     if(race){
       form.elements.name.value=race.name||'';
       form.elements.race_point_id.value=race.race_point_id??points.find(point=>point.location===race.release_location)?.id??'';
-      openDateInput.value=race.open_date||'';endDateInput.value=race.end_date||'';form.elements.end_time.value=race.end_time?String(race.end_time).slice(0,5):'';form.elements.status.value=race.status||'draft';form.elements.is_practice.checked=Boolean(race.is_practice);form.elements.requires_show_up.checked=race.requires_show_up!==false;form.elements.lap.value=race.lap??'';setExpiry(race.nfc_expiry_days);
+      openDateInput.value=race.open_date||'';endDateInput.value=race.end_date||'';form.elements.end_time.value=race.end_time?String(race.end_time).slice(0,5):'';form.elements.status.value=race.status||'draft';form.elements.is_practice.checked=Boolean(race.is_practice);form.elements.requires_show_up.checked=race.requires_show_up!==false;form.elements.requires_bonding.checked=race.requires_bonding!==false;form.elements.requires_bonding.disabled=Boolean(race.release_at_utc);form.elements.lap.value=race.lap??'';setExpiry(race.nfc_expiry_days);
       const [date='',time='']=utcToPhDateTimeLocal(race.release_at_utc).split('T');releaseDateInput.value=date;releaseTimeInput.value=time;
     }
-    if(!race){setExpiry(null);releaseDateInput.value='';releaseTimeInput.value='';}// hidden fields are not cleared by reset()
+    if(!race){form.elements.requires_bonding.disabled=false;setExpiry(null);releaseDateInput.value='';releaseTimeInput.value='';}// hidden fields are not cleared by reset()
     drawDetails(race);validateDateRange();showRelease();showStatus();
     if(inDialog){if(!openDateInput.value){openDateInput.value=today;endDateInput.value=today;}return;}
     if(dialog?.open)dialog.close();
@@ -155,6 +156,7 @@ export async function render(view) {
     if(form.elements.is_practice.checked||race?.is_practice)record.is_practice=form.elements.is_practice.checked;
     // Sent only when unticked (or already unticked), so saving still works before entry-remarks.sql is run.
     if(!form.elements.requires_show_up.checked||race?.requires_show_up===false)record.requires_show_up=form.elements.requires_show_up.checked;
+    if(!form.elements.requires_bonding.disabled&&(!form.elements.requires_bonding.checked||race?.requires_bonding===false))record.requires_bonding=form.elements.requires_bonding.checked;
     if(!form.elements.race_point_id.disabled){
       const point=points.find(item=>item.id===Number(form.elements.race_point_id.value));if(!point){form.elements.race_point_id.reportValidity();return;}
       Object.assign(record,{race_point_id:point.id,release_location:point.location,release_latitude:point.latitude,release_longitude:point.longitude});
@@ -164,7 +166,7 @@ export async function render(view) {
     saveButton.disabled=true;
     const {error:saveError}=race?await supabase.from('races').update(record).eq('id',race.id):await supabase.from('races').insert(record);
     saveButton.disabled=false;
-    if(saveError){message(/end_time/i.test(saveError.message||'')?'End time is not set up yet. Run avilonx-update.sql in the Supabase SQL Editor.':/\blap\b|races_lap_range/i.test(saveError.message||'')?'Laps are not set up yet. Run avilonx-update.sql in the Supabase SQL Editor.':/nfc_expiry_days/i.test(saveError.message||'')?'RFID tag expiry per race is not set up yet. Run avilonx-update.sql in the Supabase SQL Editor.':/is_practice/i.test(saveError.message||'')?'Practice races are not set up yet. Run avilonx-update.sql in the Supabase SQL Editor.':/requires_show_up/i.test(saveError.message||'')?'The Show up option is not set up yet. Run avilonx-update.sql in the Supabase SQL Editor.':dbError(saveError),'error');return;}
+    if(saveError){message(/end_time/i.test(saveError.message||'')?'End time is not set up yet. Run avilonx-update.sql in the Supabase SQL Editor.':/\blap\b|races_lap_range/i.test(saveError.message||'')?'Laps are not set up yet. Run avilonx-update.sql in the Supabase SQL Editor.':/nfc_expiry_days/i.test(saveError.message||'')?'RFID tag expiry per race is not set up yet. Run avilonx-update.sql in the Supabase SQL Editor.':/is_practice/i.test(saveError.message||'')?'Practice races are not set up yet. Run avilonx-update.sql in the Supabase SQL Editor.':/requires_show_up/i.test(saveError.message||'')?'The Show up option is not set up yet. Run avilonx-update.sql in the Supabase SQL Editor.':/requires_bonding/i.test(saveError.message||'')?'"Bonded birds only" is not set up yet. Run avilonx-update.sql in the Supabase SQL Editor.':dbError(saveError),'error');return;}
     if(dialog.open)dialog.close();
     message(race?'Schedule saved.':'Schedule created.','success');window.dispatchEvent(new Event('app:refresh'));
   };

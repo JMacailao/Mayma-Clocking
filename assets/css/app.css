@@ -2164,3 +2164,7 @@ body:is([data-view="clocking"],[data-view="member-clocking"]) .topbar::after{bac
 .entry-edit-dialog h3{margin:0 0 6px;grid-column:1/-1}
 .entry-edit-dialog .form-actions,.entry-edit-dialog .entry-remarks,.entry-edit-dialog p{grid-column:1/-1}
 .entry-locked{white-space:nowrap}
+.entries-head .entries-bond-toggle{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border:1px solid var(--line,#dbe4f0);border-radius:999px;background:#fff;color:var(--ink,#0f172a);cursor:pointer}
+.entries-head .entries-bond-toggle input{width:18px;height:18px;accent-color:#0a5bd3}
+.entries-head .entries-bond-toggle:has(input:disabled){opacity:.65;cursor:not-allowed}
+.entries-bird[hidden]{display:none}
