@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200" role="img" aria-label="Racing pigeon">
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#c9d1dd"/><stop offset=".55" stop-color="#9aa6b8"/><stop offset="1" stop-color="#6a7587"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e4e9f0"/><stop offset="1" stop-color="#aab4c3"/>
+    </linearGradient>
+    <linearGradient id="neck" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3ea37c"/><stop offset=".45" stop-color="#2b7f86"/><stop offset=".75" stop-color="#6a4fa3"/><stop offset="1" stop-color="#8a5aa8"/>
+    </linearGradient>
+    <radialGradient id="head" cx=".4" cy=".35" r=".7">
+      <stop offset="0" stop-color="#8a96aa"/><stop offset="1" stop-color="#4f596b"/>
+    </radialGradient>
+    <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".18"/>
+    </linearGradient>
+  </defs>
+  <!-- tail -->
+  <path d="M206 132 L238 150 L234 160 L200 150 Z" fill="#5d6779"/>
+  <path d="M228 147 L238 150 L234 160 L224 157 Z" fill="#2f3542"/>
+  <!-- body -->
+  <path d="M60 96 C70 70 104 62 136 70 C176 80 208 108 214 140 C200 160 160 172 120 168 C86 164 60 146 56 122 Z" fill="url(#body)"/>
+  <path d="M60 96 C70 70 104 62 136 70 C176 80 208 108 214 140 C200 160 160 172 120 168 C86 164 60 146 56 122 Z" fill="url(#shade)"/>
+  <!-- wing with two dark bars -->
+  <path d="M104 92 C134 82 176 96 206 134 C184 146 150 150 122 142 C104 136 94 118 104 92 Z" fill="url(#wing)"/>
+  <path d="M138 108 C158 112 176 122 190 136" stroke="#3a4150" stroke-width="7" stroke-linecap="round" fill="none"/>
+  <path d="M130 124 C150 128 168 136 182 146" stroke="#3a4150" stroke-width="7" stroke-linecap="round" fill="none"/>
+  <path d="M112 98 C124 92 140 92 152 96" stroke="#fff" stroke-opacity=".6" stroke-width="3" stroke-linecap="round" fill="none"/>
+  <!-- neck (iridescent) -->
+  <path d="M52 62 C58 50 76 46 86 56 C96 68 104 84 100 100 C88 110 66 108 56 98 C50 86 48 72 52 62 Z" fill="url(#neck)"/>
+  <!-- head -->
+  <ellipse cx="58" cy="44" rx="24" ry="21" fill="url(#head)"/>
+  <!-- cere and beak -->
+  <path d="M36 40 C34 36 38 33 41 36 Z" fill="#eef1f5"/>
+  <path d="M36 41 L18 47 L35 47 Z" fill="#2b2f38"/>
+  <!-- eye -->
+  <circle cx="52" cy="39" r="7.5" fill="#f08a1c"/>
+  <circle cx="52" cy="39" r="7.5" fill="none" stroke="#ffd2a1" stroke-width="1.5"/>
+  <circle cx="52" cy="39" r="3.4" fill="#111"/>
+  <circle cx="50.6" cy="37.6" r="1.2" fill="#fff"/>
+  <!-- legs -->
+  <path d="M112 166 L108 190 M108 190 L98 194 M108 190 L116 196 M132 168 L134 190 M134 190 L124 195 M134 190 L143 195" stroke="#d9534f" stroke-width="4" stroke-linecap="round" fill="none"/>
+</svg>
