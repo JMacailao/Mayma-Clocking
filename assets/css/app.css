@@ -1970,3 +1970,17 @@ dialog{border-radius:16px}
 .my-clubs-loft p{margin:0}
 .join-loft a{color:var(--green);font-weight:600}
 .sticker-open-races{grid-column:1/-1;margin:0;color:var(--muted)}
+
+/* Public results: sortable headings, Clock history pop-up */
+.th-sort{display:inline-flex;align-items:center;gap:4px;padding:2px 0;border:0;background:none;color:inherit;font:inherit;text-transform:inherit;letter-spacing:inherit;cursor:pointer;white-space:nowrap}
+.th-sort:hover,.th-sort.is-active{color:var(--green)}
+.th-sort-arrow{font-size:11px;opacity:.45}
+.th-sort.is-active .th-sort-arrow{opacity:1}
+.public-results-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.clock-history-open{gap:8px}
+.clock-history-open svg{width:18px;height:18px}
+.clock-history-dialog{width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:0;border:1px solid var(--line);border-radius:16px;box-shadow:0 30px 60px -20px #0f172a66;overflow:auto}
+.clock-history-dialog::backdrop{background:#0f172a80}
+.clock-history-dialog .clock-history{margin:0;border:0;box-shadow:none}
+.clock-history-close{position:absolute;top:10px;right:10px;z-index:1;width:40px;height:40px;border:0;border-radius:50%;background:var(--soft);font-size:22px;line-height:1;cursor:pointer}
+@media(pointer:coarse){.clock-history-close{width:44px;height:44px}}
