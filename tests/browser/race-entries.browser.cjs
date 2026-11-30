@@ -24,6 +24,22 @@ module.exports = async (page, { open, check, sample, toast }) => {
   await tap('6C811F4A');
   check(/already entered/.test(await toast()), 'the same bird cannot be entered twice');
   check((await page.locator('[data-registered-entries] tbody tr').count()) === 1, 'the new entry is listed');
+  // Edit / delete until the race has a release date and time.
+  await page.click('[data-registered-entries] [data-edit-entry]');
+  await page.selectOption('.entry-edit-dialog [name=category]', 'Young Bird');
+  await page.fill('.entry-edit-dialog [name=barcode]', '556');
+  await page.click('.entry-edit-dialog [type=submit]'); await page.waitForTimeout(300);
+  const edited = await page.evaluate(() => window.FAKE.ops.filter(o => o[0] === 'update' && o[1] === 'race_entries').at(-1)?.[2] || {});
+  check(edited.category === 'Young Bird' && edited.barcode === '556' && !('pigeon_ring' in edited), 'Edit saves the changes (a bonded bird keeps its ring)');
+  check(/Young Bird|556/.test(await page.locator('[data-registered-entries]').innerText()) || /updated/.test(await toast()), 'the list shows the edit');
+  page.once('dialog', d => d.accept());
+  await page.click('[data-registered-entries] [data-delete-entry]'); await page.waitForTimeout(300);
+  check(await page.evaluate(() => window.FAKE.ops.some(o => o[0] === 'delete' && o[1] === 'race_entries')), 'Delete removes the entry');
+  check((await page.locator('[data-registered-entries] [data-edit-entry]').count()) === 0, 'the deleted entry is gone from the list');
+  const released = await page.evaluate(() => window.FAKE.tables.races.find(r => r.release_at_utc && window.FAKE.tables.race_entries.some(e => e.race_id === r.id))?.id);
+  await page.selectOption('#entry-race', String(released));
+  check((await page.locator('[data-registered-entries] .entry-locked').count()) >= 1 && (await page.locator('[data-registered-entries] [data-edit-entry]').count()) === 0, 'a released race: entries show Released, no Edit or Delete');
+  await page.selectOption('#entry-race', '6');
   // Sticker entries: last race birds, and a tap switches to RFID entries.
   await page.click('[data-entry-tab=sticker]'); await page.selectOption('#entry-form [name=member_id]', '7');
   check((await page.locator('[data-last-bird]').count()) >= 1, 'offers the member\'s birds from the last race');

@@ -54,7 +54,56 @@ export function mountEntrySheetImport(view,races,members,entries,readerByMember=
   let alignedGuide=null;
   if(!fileInput)return;
   let sourceCanvas=null,rotation=0,rows=[],validationTimer=null,validationSequence=0;
-  const drawRegistered=()=>{const raceId=Number(raceSelect.value),mapped=entries.filter(entry=>!raceId||Number(entry.race_id)===raceId).map(entry=>({...entry,member:members.find(member=>member.id===entry.member_id),race:races.find(race=>race.id===entry.race_id)}));view.querySelector('[data-registered-entries]').innerHTML=tableRows(mapped,[{key:'race',label:'Race',render:item=>escapeHTML(item.race?.name||'—')},{key:'member',label:'Member',render:item=>`<span title="${escapeHTML(item.member?.member_no||'')}">${escapeHTML(item.member?.full_name||item.member?.member_no||'—')}</span>`},{key:'pigeon_ring',label:'Ring number',render:r=>{const bird=r.pigeon_id&&birdById.get(r.pigeon_id);return `${escapeHTML(ringLabel(r.pigeon_ring,r.remarks))}${bird?`<br><span class="small">${escapeHTML(bird.bird_name)} · ${escapeHTML(bird.color)}</span>`:''}`;}},{key:'barcode',label:'Sticker barcode',render:r=>escapeHTML(r.barcode||'—')},{key:'nfc_tag',label:'NFC tag',render:r=>r.nfc_tag?`${escapeHTML(formatNfcUid(r.nfc_tag))}${r.nfc_expires_at?`<br><span class="small ${tagExpired(r)?'tag-expired':''}">${tagExpired(r)?'Expired':'Expires'} ${escapeHTML(formatDate(r.nfc_expires_at))}</span>`:''}${r.nfc_read_with?`<br><span class="small">via ${({wireless:'wireless reader',wired:'USB reader',phone:'Android phone'})[r.nfc_read_with]||escapeHTML(r.nfc_read_with)}</span>`:''}`:'—'},{key:'clock_with',label:'Clock with',render:r=>escapeHTML(clockWays(r,readerByMember).join(' · ')||'—')},{key:'distance_m',label:'Distance',render:item=>distanceKm(item.distance_m)}],raceId?'No pigeons registered for this race yet.':'No pigeons registered.',false);};
+  const drawRegistered=()=>{const raceId=Number(raceSelect.value),mapped=entries.filter(entry=>!raceId||Number(entry.race_id)===raceId).map(entry=>({...entry,member:members.find(member=>member.id===entry.member_id),race:races.find(race=>race.id===entry.race_id)}));view.querySelector('[data-registered-entries]').innerHTML=tableRows(mapped,[{key:'race',label:'Race',render:item=>escapeHTML(item.race?.name||'—')},{key:'member',label:'Member',render:item=>`<span title="${escapeHTML(item.member?.member_no||'')}">${escapeHTML(item.member?.full_name||item.member?.member_no||'—')}</span>`},{key:'pigeon_ring',label:'Ring number',render:r=>{const bird=r.pigeon_id&&birdById.get(r.pigeon_id);return `${escapeHTML(ringLabel(r.pigeon_ring,r.remarks))}${bird?`<br><span class="small">${escapeHTML(bird.bird_name)} · ${escapeHTML(bird.color)}</span>`:''}`;}},{key:'barcode',label:'Sticker barcode',render:r=>escapeHTML(r.barcode||'—')},{key:'nfc_tag',label:'NFC tag',render:r=>r.nfc_tag?`${escapeHTML(formatNfcUid(r.nfc_tag))}${r.nfc_expires_at?`<br><span class="small ${tagExpired(r)?'tag-expired':''}">${tagExpired(r)?'Expired':'Expires'} ${escapeHTML(formatDate(r.nfc_expires_at))}</span>`:''}${r.nfc_read_with?`<br><span class="small">via ${({wireless:'wireless reader',wired:'USB reader',phone:'Android phone'})[r.nfc_read_with]||escapeHTML(r.nfc_read_with)}</span>`:''}`:'—'},{key:'clock_with',label:'Clock with',render:r=>escapeHTML(clockWays(r,readerByMember).join(' · ')||'—')},{key:'distance_m',label:'Distance',render:item=>distanceKm(item.distance_m)},{key:'actions',label:'Actions',render:item=>entryLocked(item.race)?'<span class="tag closed entry-locked" title="The race has a release date and time: its entries can no longer be edited or deleted">🔒 Released</span>':String(item.id).startsWith('sheet-entry-')||String(item.id).startsWith('new-')?'<span class="small">Reload to edit</span>':`<span class="row-actions"><button class="text-button" type="button" data-edit-entry="${escapeHTML(item.id)}">Edit</button><button class="text-button danger-text" type="button" data-delete-entry="${escapeHTML(item.id)}">Delete</button></span>`}],raceId?'No pigeons registered for this race yet.':'No pigeons registered.',false);
+    const box=view.querySelector('[data-registered-entries]');
+    box.querySelectorAll('[data-edit-entry]').forEach(button=>button.onclick=()=>editEntry(entries.find(entry=>String(entry.id)===button.dataset.editEntry)));
+    box.querySelectorAll('[data-delete-entry]').forEach(button=>button.onclick=()=>deleteEntry(entries.find(entry=>String(entry.id)===button.dataset.deleteEntry)));};
+  // Entries can be edited or deleted until the race has a release date and time
+  // (the database refuses it after that: entry-lock.sql).
+  const entryLocked=race=>Boolean(race?.release_at_utc);
+  const lockedText='This race has a release date and time, so its entries can no longer be edited or deleted.';
+  const lockError=error=>/released|release date/i.test(String(error?.message||''))?lockedText:dbError(error);
+  const deleteEntry=async entry=>{
+    const race=races.find(item=>item.id===entry?.race_id);if(!entry)return;
+    if(entryLocked(race)){message(lockedText,'error');return;}
+    if(!confirm(`Delete ${entry.pigeon_ring||'this pigeon'} from ${race?.name||'this race'}?`))return;
+    const {error}=await supabase.from('race_entries').delete().eq('id',entry.id);
+    if(error){message(lockError(error),'error');return;}
+    entries.splice(entries.indexOf(entry),1);drawRegistered();message(`${entry.pigeon_ring||'Entry'} deleted.`,'success');
+  };
+  const editEntry=entry=>{
+    const race=races.find(item=>item.id===entry?.race_id);if(!entry)return;
+    if(entryLocked(race)){message(lockedText,'error');return;}
+    const bonded=Boolean(entry.pigeon_id),option=(value,current)=>`<option ${value===current?'selected':''}>${escapeHTML(value)}</option>`,ticked=new Set(entry.remarks||[]);
+    const dialog=document.createElement('dialog');dialog.className='entry-edit-dialog';dialog.setAttribute('aria-labelledby','entry-edit-title');
+    dialog.innerHTML=`<form method="dialog" class="form-grid" data-entry-edit><h3 id="entry-edit-title">Edit entry · ${escapeHTML(race?.name||'')}</h3>
+      <label class="field"><span>Ring number</span><input name="pigeon_ring" maxlength="80" required autocapitalize="characters" value="${escapeHTML(entry.pigeon_ring||'')}" ${bonded?'readonly title="A bonded bird: its ring comes from Band Assignments"':''}></label>
+      <label class="field"><span>Sticker reference number</span><input name="barcode" maxlength="120" inputmode="numeric" autocomplete="off" value="${escapeHTML(entry.barcode||'')}"></label>
+      <label class="field"><span>NFC tag</span><input name="nfc_tag" maxlength="40" autocomplete="off" autocapitalize="characters" value="${escapeHTML(entry.nfc_tag?formatNfcUid(entry.nfc_tag):'')}" ${bonded?'readonly title="A bonded bird: its tag comes from Band Assignments"':''}></label>
+      <label class="field"><span>Category</span><select name="category">${['Open Category','Young Bird','Old Bird','Special Category'].map(value=>option(value,entry.category)).join('')}</select></label>
+      <label class="field"><span>Race type</span><select name="race_type">${['Regular Race/Set','Training Toss','Special Race'].map(value=>option(value,entry.race_type)).join('')}</select></label>
+      <label class="field"><span>Pooling</span><select name="pooling"><option value="0" ${Number(entry.pooling)?'':'selected'}>No</option><option value="1" ${Number(entry.pooling)?'selected':''}>Yes</option></select></label>
+      ${remarkLabels.length?`<div class="field entry-remarks"><span>Remarks</span><div class="entry-remarks-options">${remarkLabels.map(label=>`<label><input type="checkbox" name="remarks" value="${escapeHTML(label)}" ${ticked.has(label)?'checked':''}><span>${escapeHTML(label)}</span></label>`).join('')}</div></div>`:''}
+      <p class="small">Entries can be changed until the race has a release date and time.</p>
+      <div class="form-actions"><button class="button secondary" type="button" data-edit-cancel>Cancel</button><button class="button primary" type="submit">Save changes</button></div></form>`;
+    document.body.append(dialog);const close=()=>{dialog.close();dialog.remove();};
+    dialog.querySelector('[data-edit-cancel]').onclick=close;dialog.addEventListener('cancel',()=>dialog.remove());
+    const form=dialog.querySelector('form');
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      const nfcRaw=form.elements.nfc_tag.value.replace(/[\s:-]/g,'').toUpperCase();
+      if(nfcRaw&&!(/^[0-9A-F]+$/.test(nfcRaw)&&[8,14,20].includes(nfcRaw.length))){message('That NFC tag ID is not valid: 8, 14 or 20 letters and numbers (0-9, A-F).','error');form.elements.nfc_tag.focus();return;}
+      const change={barcode:form.elements.barcode.value.trim()||null,category:form.elements.category.value,race_type:form.elements.race_type.value,pooling:Number(form.elements.pooling.value)};
+      if(!bonded){change.pigeon_ring=form.elements.pigeon_ring.value.trim().toUpperCase();change.nfc_tag=nfcRaw||null;if(!change.pigeon_ring){message('Enter the ring number.','error');return;}if(!change.barcode&&!change.nfc_tag){message('The entry needs a sticker or an NFC tag.','error');return;}}
+      if(remarkLabels.length)change.remarks=[...form.querySelectorAll('[name=remarks]:checked')].map(box=>box.value);
+      const button=form.querySelector('[type=submit]');button.disabled=true;
+      const {data,error}=await supabase.from('race_entries').update(change).eq('id',entry.id).select().maybeSingle();
+      button.disabled=false;
+      if(error){message(error.code==='23505'?'That ring, NFC tag or sticker is already used in this race.':lockError(error),'error');return;}
+      Object.assign(entry,data||change);close();drawRegistered();message(`${entry.pigeon_ring} updated.`,'success');
+    };
+    dialog.showModal();form.elements[bonded?'barcode':'pigeon_ring'].focus();
+  };
   drawRegistered();raceSelect.addEventListener('change',drawRegistered);
   // A small picture of the cell as written on the sheet, to check what was read.
   let cellSource=null;

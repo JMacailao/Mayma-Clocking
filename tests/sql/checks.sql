@@ -724,4 +724,28 @@ DO $$ DECLARE v_user uuid; v_entry bigint; v_race bigint; v_club bigint; r jsonb
   PERFORM set_config('request.jwt.claim.sub', '', true);
 END $$;
 
+-- Entry lock: an admin edits / deletes entries until the race has a release date and time.
+DO $$ DECLARE v_admin uuid := (SELECT id FROM public.app_profiles WHERE username = 'logoadmin'); v_entry bigint; v_race bigint; v_failed boolean; BEGIN
+  SELECT e.id, e.race_id INTO v_entry, v_race FROM public.race_entries e JOIN public.races r ON r.id = e.race_id
+    WHERE r.club_id = (SELECT club_id FROM public.app_profiles WHERE id = v_admin) AND NOT EXISTS (SELECT 1 FROM public.clock_events c WHERE c.race_entry_id = e.id) ORDER BY e.id LIMIT 1;
+  ASSERT v_entry IS NOT NULL, 'an entry to edit';
+  UPDATE public.races SET status = 'draft', release_at_utc = NULL WHERE id = v_race;
+  PERFORM set_config('request.jwt.claim.sub', v_admin::text, true);
+  SET LOCAL ROLE authenticated;
+  UPDATE public.race_entries SET category = 'Young Bird' WHERE id = v_entry;
+  ASSERT FOUND, 'not released: the admin edits the entry';
+  RESET ROLE;
+  UPDATE public.races SET release_at_utc = (now() AT TIME ZONE 'UTC') + interval '2 hours' WHERE id = v_race;
+  SET LOCAL ROLE authenticated;
+  v_failed := false; BEGIN UPDATE public.race_entries SET category = 'Old Bird' WHERE id = v_entry; EXCEPTION WHEN OTHERS THEN v_failed := SQLERRM LIKE '%released%'; END;
+  ASSERT v_failed, 'released: editing is refused';
+  v_failed := false; BEGIN DELETE FROM public.race_entries WHERE id = v_entry; EXCEPTION WHEN OTHERS THEN v_failed := SQLERRM LIKE '%released%'; END;
+  ASSERT v_failed, 'released: deleting is refused';
+  RESET ROLE;
+  UPDATE public.race_entries SET distance_m = distance_m WHERE id = v_entry;
+  ASSERT FOUND, 'the system still updates entries (distance recalculation)';
+  ASSERT (SELECT category FROM public.race_entries WHERE id = v_entry) = 'Young Bird', 'the locked edit was not saved';
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+END $$;
+
 SELECT 'All database checks passed.' AS result;
