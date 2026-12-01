@@ -29,6 +29,18 @@ export async function shrinkLogo(file){
   }finally{URL.revokeObjectURL(url);}
 }
 
+// Deletes the club's old logo files: the one just replaced and any left over
+// in the club's folder from earlier uploads. Only the logo in use is kept.
+// A clean-up problem never fails the save.
+async function removeOldLogos(clubId,keep,replaced){
+  try{
+    const old=new Set(replaced&&replaced!==keep?[replaced]:[]);
+    const {data:files}=await supabase.storage.from(LOGO_BUCKET).list(String(clubId),{limit:1000});
+    (files||[]).forEach(file=>{const name=`${clubId}/${file.name}`;if(file.name&&name!==keep)old.add(name);});
+    if(old.size)await supabase.storage.from(LOGO_BUCKET).remove([...old]);
+  }catch(error){console.warn('Old club logos were not deleted:',error);}
+}
+
 // Uploads a new logo for the club (or removes it with file = null) and saves it.
 export async function saveClubLogo(clubId,file){
   let path=null;
@@ -40,6 +52,6 @@ export async function saveClubLogo(clubId,file){
   }
   const {data,error}=await supabase.rpc('admin_set_club_logo',{p_path:path});
   if(error){if(path)await supabase.storage.from(LOGO_BUCKET).remove([path]);throw new Error(error.code==='PGRST202'?'Club logos are not set up yet. Run avilonx-update.sql in the Supabase SQL Editor.':error.message);}
-  if(data?.replaced_path)await supabase.storage.from(LOGO_BUCKET).remove([data.replaced_path]);
+  await removeOldLogos(clubId,path,data?.replaced_path);
   return path;
 }

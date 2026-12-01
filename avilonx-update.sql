@@ -4078,6 +4078,12 @@ BEGIN
   EXECUTE 'DROP POLICY IF EXISTS club_logos_admin_insert ON storage.objects';
   EXECUTE $p$CREATE POLICY club_logos_admin_insert ON storage.objects FOR INSERT TO authenticated WITH CHECK (
     bucket_id = 'club-logos' AND public.is_app_admin() AND (storage.foldername(name))[1] = public.current_club_id()::text)$p$;
+  -- Read: the club administrator, in the club's own folder. Deleting a file needs
+  -- this too (Storage only deletes files the caller can see), so without it the
+  -- old logo was never removed.
+  EXECUTE 'DROP POLICY IF EXISTS club_logos_admin_read ON storage.objects';
+  EXECUTE $p$CREATE POLICY club_logos_admin_read ON storage.objects FOR SELECT TO authenticated USING (
+    bucket_id = 'club-logos' AND public.is_app_admin() AND (storage.foldername(name))[1] = public.current_club_id()::text)$p$;
   EXECUTE 'DROP POLICY IF EXISTS club_logos_admin_delete ON storage.objects';
   EXECUTE $p$CREATE POLICY club_logos_admin_delete ON storage.objects FOR DELETE TO authenticated USING (
     bucket_id = 'club-logos' AND public.is_app_admin() AND (storage.foldername(name))[1] = public.current_club_id()::text)$p$;
