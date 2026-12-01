@@ -133,9 +133,10 @@ class Api {
   static Future<Map<String, dynamic>> clockTag(String uid, {int? raceId}) async =>
       Map<String, dynamic>.from(await db.rpc('submit_member_nfc_clock', params: {'p_tag': uid, 'p_race_id': raceId}) as Map);
 
-  /// Every sticker code this member sent, clocked or not (sticker-log.sql).
+  /// Every sticker code this member sent and NFC tag they tapped, clocked or not
+  /// (sticker-log.sql, nfc-log.sql).
   static Future<List<Map<String, dynamic>>> stickerLog() async => List<Map<String, dynamic>>.from(
-      await db.from('member_sticker_log').select('id,code,status,message,race_name,pigeon_ring,created_at').order('created_at', ascending: false).limit(500));
+      await db.from('member_sticker_log').select('*').order('created_at', ascending: false).limit(500));
 
   // ---- Public results ----------------------------------------------------------------
   static Future<List<Map<String, dynamic>>> resultClubs() async =>

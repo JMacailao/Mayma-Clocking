@@ -2179,3 +2179,4 @@ body:is([data-view="clocking"],[data-view="member-clocking"]) .topbar::after{bac
 .sticker-log .sticker-result.is-ok{background:#e3f4ea;color:#1c7a45}
 .sticker-log .sticker-result.is-dq{background:#fde7e7;color:#b42323}
 .sticker-log td[data-label="Reason"]{white-space:normal;min-width:220px}
+.sticker-method{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
