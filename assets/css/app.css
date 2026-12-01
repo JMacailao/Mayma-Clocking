@@ -2218,3 +2218,15 @@ body:is([data-view="clocking"],[data-view="member-clocking"]) .topbar::after{bac
 .pay-admin-actions{display:flex;flex-wrap:wrap;gap:6px;width:100%}
 @media(max-width:420px){.pay-method{flex-direction:column}.pay-qr{width:100%;height:220px}}
 .pay-form{margin:0 0 16px;padding:14px;border:1px dashed var(--line);border-radius:14px}
+.toast-icon svg{width:14px;height:14px}
+.toast-sound{display:inline-grid;place-items:center}
+.toast-sound svg{width:18px;height:18px}
+.toast-sound:hover{color:var(--ink)}
+/* Drawn icons (assets/js/icons.js). */
+.icon{display:inline-block;vertical-align:-0.18em;flex:none}
+.stat-glyph .icon{width:18px;height:18px}
+.club-lock-icon .icon{color:var(--bad)}
+#club-warning-title{display:flex;align-items:center;gap:8px}
+#club-warning-title .icon{color:#d97706}
+.entry-locked .icon{vertical-align:-2px}
+.telegram-secret code{word-break:break-all;font-size:13px;padding:4px 8px;border-radius:6px;background:#eef3fb}

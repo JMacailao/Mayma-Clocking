@@ -172,6 +172,8 @@ DECLARE
   e public.race_entries%ROWTYPE; r public.races%ROWTYPE; m public.members%ROWTYPE; s public.telegram_settings%ROWTYPE;
   v_seconds numeric; v_text text; v_id bigint; v_how text; v_home bigint;
 BEGIN
+  -- Clocked from Telegram itself: the bot already answered.
+  IF current_setting('avilonx.clock_channel', true) = 'telegram' THEN RETURN NULL; END IF;
   SELECT * INTO e FROM public.race_entries WHERE id = NEW.race_entry_id;
   IF NOT FOUND THEN RETURN NULL; END IF;
   SELECT * INTO m FROM public.members WHERE id = e.member_id;

@@ -904,4 +904,60 @@ DO $$ DECLARE v_super uuid := (SELECT id FROM public.app_profiles WHERE username
   PERFORM set_config('request.jwt.claim.sub', '', true);
 END $$;
 
+-- Credit notifications: the Super Admin when a club asks for credits; the club admin when approved or declined.
+DO $$ DECLARE v_super uuid := (SELECT id FROM public.app_profiles WHERE username = 'billsuper'); v_admin uuid := (SELECT id FROM public.app_profiles WHERE username = 'billadmin'); v_req public.credit_purchases; BEGIN
+  INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth) VALUES
+    (v_super, 'https://push.test/super', repeat('a', 60), repeat('b', 20)), (v_admin, 'https://push.test/admin', repeat('a', 60), repeat('b', 20));
+  PERFORM set_config('request.jwt.claim.sub', v_admin::text, true);
+  v_req := public.club_request_credits(2500, 'GCash', 'GC-NOTIFY');
+  ASSERT (SELECT count(*) FROM public.push_outbox WHERE user_id = v_super AND title LIKE '%bought 2,500 credits' AND title NOT LIKE '💳%' AND tag LIKE 'credit-request-%' AND body LIKE '%GC-NOTIFY%' AND url = 'pages/superadmin/billing/index.html') = 1, 'the Super Admin is notified of the request';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.push_outbox WHERE user_id = v_admin AND tag LIKE 'credit-%' || v_req.id), 'the club admin is not notified of their own request';
+  PERFORM set_config('request.jwt.claim.sub', v_super::text, true);
+  PERFORM public.superadmin_approve_credits(v_req.id);
+  ASSERT (SELECT count(*) FROM public.push_outbox WHERE user_id = v_admin AND title = '2,500 credits added' AND tag LIKE 'credit-ok-%' AND url = 'pages/admin/billing/index.html') = 1, 'the club admin is notified when approved';
+  PERFORM set_config('request.jwt.claim.sub', v_admin::text, true);
+  v_req := public.club_request_credits(300, 'Cash', '');
+  PERFORM set_config('request.jwt.claim.sub', v_super::text, true);
+  PERFORM public.superadmin_decline_credits(v_req.id, 'Not received');
+  ASSERT (SELECT count(*) FROM public.push_outbox WHERE user_id = v_admin AND title = 'Credit request declined' AND tag LIKE 'credit-no-%' AND body LIKE '%Not received%') = 1, 'the club admin is notified when declined';
+  DELETE FROM public.push_subscriptions WHERE endpoint LIKE 'https://push.test/%';
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+END $$;
+
+-- Telegram clocking: a connected chat sends the scratch code; same rules as the website; the club can turn it off.
+DO $$ DECLARE v_user uuid; v_member bigint; v_entry bigint; v_race bigint; v_club bigint; r jsonb; BEGIN
+  SELECT e.id, e.race_id INTO v_entry, v_race FROM public.race_entries e WHERE e.barcode = '222';
+  SELECT club_id INTO v_club FROM public.races WHERE id = v_race;
+  SELECT p.id, p.member_id INTO v_user, v_member FROM public.app_profiles p JOIN public.members m ON m.id = p.member_id WHERE m.member_no = '161' AND m.club_id = v_club;
+  -- Every member can connect Telegram now (not only loft reader owners).
+  INSERT INTO public.telegram_settings (id, bot_username, function_url, secret) VALUES (1, 'AvilonXBot', 'https://x.test/fn', 's') ON CONFLICT (id) DO UPDATE SET bot_username = 'AvilonXBot', function_url = 'https://x.test/fn';
+  PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
+  ASSERT (public.member_telegram_status()->>'eligible')::boolean, 'every member can connect Telegram';
+  r := public.member_telegram_link();
+  ASSERT r->>'url' LIKE 'https://t.me/AvilonXBot?start=%', 'connect link: ' || r::text;
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  ASSERT (public.telegram_link_by_code(split_part(r->>'url', '=', 2), 777001))->>'ok' = 'true', 'the chat is connected';
+  ASSERT public.telegram_sticker_clock(777999, '222')->>'status' = 'not_linked', 'an unknown chat cannot clock';
+  DELETE FROM public.clock_events WHERE race_entry_id = v_entry;
+  DELETE FROM public.member_sticker_attempts;
+  UPDATE public.races SET status = 'open', release_at_utc = (now() AT TIME ZONE 'UTC') - interval '1 hour', end_date = current_date + 3 WHERE id = v_race;
+  -- The club turned chat clocking off: refused, nothing clocked.
+  UPDATE public.clubs SET chat_clocking = false WHERE id = v_club;
+  r := public.telegram_sticker_clock(777001, '222', now() - interval '2 seconds');
+  ASSERT r->>'status' = 'rejected' AND r->>'message' LIKE '%does not allow clocking by chat%', 'club off: refused: ' || r::text;
+  ASSERT NOT EXISTS (SELECT 1 FROM public.clock_events WHERE race_entry_id = v_entry), 'club off: not clocked';
+  UPDATE public.clubs SET chat_clocking = true WHERE id = v_club;
+  r := public.telegram_sticker_clock(777001, '222', now() - interval '2 seconds');
+  ASSERT r->>'status' = 'accepted' AND r->>'race' IS NOT NULL AND r->>'member' IS NOT NULL, 'clocked from Telegram: ' || r::text;
+  ASSERT (SELECT count(*) FROM public.member_sticker_log WHERE user_id = v_user AND method = 'telegram' AND status = 'accepted' AND code = '222' AND sent_at IS NOT NULL) = 1, 'in the clock log as Telegram, with the sent time';
+  ASSERT public.telegram_sticker_clock(777001, '222')->>'status' = 'duplicate', 'second time: the receipt';
+  ASSERT public.telegram_sticker_clock(777001, 'WRONG1')->>'message' LIKE '%tries left%', 'a wrong code counts like on the website';
+  ASSERT current_setting('avilonx.clock_channel', true) IS DISTINCT FROM 'nothing', 'settings stay inside the call';
+  -- Website clocking is still logged as Sticker.
+  ASSERT (SELECT count(*) FROM public.member_sticker_log WHERE method = 'sticker') > 0, 'website codes stay Sticker';
+  DELETE FROM public.member_sticker_attempts;
+  DELETE FROM public.clock_events WHERE race_entry_id = v_entry;
+  UPDATE public.members SET telegram_chat_id = NULL WHERE id = v_member;
+END $$;
+
 SELECT 'All database checks passed.' AS result;

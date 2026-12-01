@@ -30,12 +30,17 @@ self.addEventListener('fetch', event => {
 });
 
 /* Push notifications (push.sql, avilonx-push): show them, and open the page on tap. */
+const NOTIFY_ICONS = [['clock-', 'clocked'], ['race-', 'race'], ['credit-request-', 'credits'], ['credit-ok-', 'approved'], ['credit-no-', 'declined'],
+  ['club-request-', 'club'], ['join-', 'member'], ['joined-', 'approved']];
 self.addEventListener('push', event => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch { data = {body: event.data?.text() || ''}; }
-  const icon = new URL('assets/images/app-icon-192.png', ROOT).href;
+  // A drawn icon for each kind of notification (from its tag), never an emoji.
+  const tag = String(data.tag || ''), kind = NOTIFY_ICONS.find(([prefix]) => tag.startsWith(prefix))?.[1];
+  const icon = new URL(kind ? `assets/images/notify/${kind}.png` : 'assets/images/app-icon-192.png', ROOT).href;
+  const badge = new URL('assets/images/notify/badge.png', ROOT).href;
   event.waitUntil(self.registration.showNotification(data.title || 'AvilonX', {
-    body: data.body || '', icon, badge: icon, tag: data.tag || undefined,
+    body: data.body || '', icon, badge, tag: data.tag || undefined,
     data: {url: data.url || ROOT.href}
   }));
 });

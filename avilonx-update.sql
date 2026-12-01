@@ -43,6 +43,7 @@
 --   nfc-log.sql
 --   credits.sql
 --   payment-methods.sql
+--   chat-clock.sql
 
 -- ============================================================================
 -- multi-club.sql
@@ -3382,6 +3383,8 @@ DECLARE
   e public.race_entries%ROWTYPE; r public.races%ROWTYPE; m public.members%ROWTYPE; s public.telegram_settings%ROWTYPE;
   v_seconds numeric; v_text text; v_id bigint; v_how text; v_home bigint;
 BEGIN
+  -- Clocked from Telegram itself: the bot already answered.
+  IF current_setting('avilonx.clock_channel', true) = 'telegram' THEN RETURN NULL; END IF;
   SELECT * INTO e FROM public.race_entries WHERE id = NEW.race_entry_id;
   IF NOT FOUND THEN RETURN NULL; END IF;
   SELECT * INTO m FROM public.members WHERE id = e.member_id;
@@ -3632,12 +3635,12 @@ BEGIN
   -- The member's login: by its first club record, or (member-clubs.sql) by a record in another club.
   FOR v_user IN SELECT p.id FROM public.app_profiles AS p WHERE p.role = 'member' AND p.is_active IS NOT FALSE
       AND (p.member_id = m.id OR (to_regclass('public.member_links') IS NOT NULL AND public._member_link_user(m.id) = p.id)) LOOP
-    PERFORM public._push_queue(v_user, '🕊 ' || v_ring || ' was clocked', r.name || ' · ' || v_detail
+    PERFORM public._push_queue(v_user, v_ring || ' was clocked', r.name || ' · ' || v_detail
       || CASE WHEN r.requires_show_up THEN E'\nBring it to the club for Show up before the race is closed.' ELSE '' END,
       'pages/member/history/index.html', 'clock-' || NEW.id);
   END LOOP;
   FOR v_user IN SELECT p.id FROM public.app_profiles AS p WHERE p.club_id = r.club_id AND p.role IN ('admin', 'staff') AND p.is_active IS NOT FALSE LOOP
-    PERFORM public._push_queue(v_user, '🕊 ' || v_ring || ' · ' || coalesce(m.full_name, 'Member'), r.name || ' · ' || v_detail,
+    PERFORM public._push_queue(v_user, v_ring || ' · ' || coalesce(m.full_name, 'Member'), r.name || ' · ' || v_detail,
       'pages/admin/raceday/index.html', 'clock-' || NEW.id);
   END LOOP;
   RETURN NULL;
@@ -4788,6 +4791,12 @@ BEGIN
 
   SELECT * INTO v_race FROM public.races WHERE id = v_entry.race_id;
   SELECT c.name INTO v_club FROM public.clubs AS c WHERE c.id = v_race.club_id;
+  -- Clocking by chat (chat-clock.sql): only where the club allows it.
+  IF coalesce(current_setting('avilonx.clock_channel', true), '') IN ('telegram', 'messenger')
+     AND (SELECT (to_jsonb(c) ->> 'chat_clocking') FROM public.clubs AS c WHERE c.id = v_race.club_id) = 'false' THEN
+    RETURN jsonb_build_object('status', 'rejected', 'race_id', v_race.id, 'race', v_race.name, 'pigeon_ring', v_entry.pigeon_ring,
+      'message', format('%s does not allow clocking by chat. Clock in the AvilonX app or on the website.', v_club));
+  END IF;
   IF NOT (v_entry.member_id = ANY(v_on)) THEN
     RETURN jsonb_build_object('status', 'rejected', 'race_id', v_race.id, 'race', v_race.name, 'pigeon_ring', v_entry.pigeon_ring, 'message', format('This sticker is entered in %s (%s), which is switched Off. Turn it On in Settings → My clubs, then try again.', v_race.name, v_club));
   END IF;
@@ -5677,6 +5686,8 @@ NOTIFY pgrst, 'reload schema';
 --   an entry does not give credits back (non-refundable).
 -- * Every club starts with 500 free credits (new clubs, and clubs that had
 --   none when this file was first run).
+-- * Notifications (push.sql): the Super Admin gets one when a club asks for
+--   credits; the club admin when their request is approved or declined.
 -- * The Super Admin can add or remove credits with a reason. Warnings and
 --   closing a club account work as before (billing.sql).
 -- The old bills (club_bills, billing_counts) stay readable; birds are no
@@ -5800,6 +5811,22 @@ DROP TRIGGER IF EXISTS race_entries_billing_count ON public.race_entries;
 DROP TRIGGER IF EXISTS race_entries_credits ON public.race_entries;
 CREATE TRIGGER race_entries_credits AFTER INSERT ON public.race_entries FOR EACH ROW EXECUTE FUNCTION public._credits_charge_entry();
 
+-- A notification on the phone / computer (push.sql), when it is set up. Never fails the caller.
+CREATE OR REPLACE FUNCTION public._credits_notify(p_users uuid[], p_title text, p_body text, p_url text, p_tag text)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_user uuid;
+BEGIN
+  IF to_regprocedure('public._push_queue(uuid,text,text,text,text)') IS NULL THEN RETURN; END IF;
+  FOREACH v_user IN ARRAY coalesce(p_users, '{}') LOOP
+    BEGIN
+      EXECUTE 'SELECT public._push_queue($1, $2, $3, $4, $5)' USING v_user, p_title, p_body, p_url, p_tag;
+    EXCEPTION WHEN OTHERS THEN RAISE WARNING 'Credit notification not sent: %', SQLERRM;
+    END;
+  END LOOP;
+END;
+$$;
+REVOKE ALL ON FUNCTION public._credits_notify(uuid[], text, text, text, text) FROM PUBLIC, anon, authenticated;
+
 -- 4. Club: balance, buying credits ---------------------------------------------------------------------
 -- Club admin and staff: the balance and how many birds it covers.
 CREATE OR REPLACE FUNCTION public.club_credit_status()
@@ -5835,6 +5862,11 @@ BEGIN
     nullif(left(btrim(coalesce(p_note, '')), 300), ''), p_receipt_path, (SELECT auth.uid()))
   RETURNING * INTO v_row;
   INSERT INTO public.billing_log (club_id, action, detail, created_by) VALUES (v_club, 'credits requested', format('%s credits · %s %s', p_credits, v_row.pay_method, coalesce(v_row.pay_reference, '')), (SELECT auth.uid()));
+  -- Tell the Super Admin(s): a club bought credits and waits for approval.
+  PERFORM public._credits_notify(ARRAY(SELECT p.id FROM public.app_profiles AS p WHERE p.role = 'superadmin' AND p.is_active),
+    (SELECT c.name FROM public.clubs AS c WHERE c.id = v_club) || ' bought ' || to_char(p_credits, 'FM999,999,999') || ' credits',
+    format('₱%s by %s%s. Check the payment and approve it on Billing.', to_char(p_credits, 'FM999,999,999'), v_row.pay_method, coalesce(' · Ref. ' || v_row.pay_reference, '')),
+    'pages/superadmin/billing/index.html', 'credit-request-' || v_row.id);
   RETURN v_row;
 END;
 $$;
@@ -5884,6 +5916,9 @@ BEGIN
   WHERE id = p_id RETURNING * INTO v_row;
   PERFORM public._credit_change(v_row.club_id, v_row.credits, 'purchase', v_row.receipt_no, v_row.id);
   INSERT INTO public.billing_log (club_id, action, detail, created_by) VALUES (v_row.club_id, 'credits approved', format('%s: %s credits', v_row.receipt_no, v_row.credits), (SELECT auth.uid()));
+  PERFORM public._credits_notify(ARRAY(SELECT p.id FROM public.app_profiles AS p WHERE p.role = 'admin' AND p.is_active AND p.club_id = v_row.club_id),
+    to_char(v_row.credits, 'FM999,999,999') || ' credits added',
+    format('Your credit request was approved (receipt %s). You can enter birds now.', v_row.receipt_no), 'pages/admin/billing/index.html', 'credit-ok-' || v_row.id);
   RETURN v_row;
 END;
 $$;
@@ -5898,6 +5933,8 @@ BEGIN
   WHERE id = p_id AND status = 'pending' RETURNING * INTO v_row;
   IF v_row.id IS NULL THEN RAISE EXCEPTION 'Only a request still waiting can be declined.' USING ERRCODE = '22023'; END IF;
   INSERT INTO public.billing_log (club_id, action, detail, created_by) VALUES (v_row.club_id, 'credits declined', format('%s credits: %s', v_row.credits, v_row.decision_note), (SELECT auth.uid()));
+  PERFORM public._credits_notify(ARRAY(SELECT p.id FROM public.app_profiles AS p WHERE p.role = 'admin' AND p.is_active AND p.club_id = v_row.club_id),
+    'Credit request declined', format('%s credits: %s', to_char(v_row.credits, 'FM999,999,999'), v_row.decision_note), 'pages/admin/billing/index.html', 'credit-no-' || v_row.id);
   RETURN v_row;
 END;
 $$;
@@ -6000,6 +6037,125 @@ BEGIN
   EXECUTE $p$CREATE POLICY payment_qr_super_delete ON storage.objects FOR DELETE TO authenticated USING (bucket_id = 'payment-qr' AND public.is_superadmin())$p$;
 END;
 $$;
+
+NOTIFY pgrst, 'reload schema';
+
+
+-- ============================================================================
+-- chat-clock.sql
+-- ============================================================================
+-- AvilonX Clocking: clock a pigeon by Telegram.
+--
+-- Every member can connect their Telegram (Settings → Telegram). After that
+-- they clock by sending the sticker's scratch code to the AvilonX bot. The bot
+-- answers right away: clocked (with arrival time, flying time and speed),
+-- already clocked, or why not. Same rules as the website: the race is found
+-- from the sticker, the arrival time is when AvilonX receives the message, 10
+-- wrong codes pause clocking for 30 minutes. Each code is in the Clock log as
+-- "Telegram", with the time Telegram says it was sent.
+-- A club can turn chat clocking off (Club settings → Clocking by chat).
+-- Results messages on Telegram stay for loft reader owners (telegram.sql).
+--
+-- Run after telegram.sql, sticker-auto-race.sql, sticker-log.sql and
+-- nfc-log.sql. Safe to run again.
+
+-- 1. The club switch -------------------------------------------------------------------------------
+ALTER TABLE public.clubs ADD COLUMN IF NOT EXISTS chat_clocking boolean NOT NULL DEFAULT true;
+CREATE OR REPLACE FUNCTION public.admin_set_chat_clocking(p_on boolean)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_club bigint := public.current_club_id();
+BEGIN
+  IF NOT public.is_app_admin() OR v_club IS NULL THEN RAISE EXCEPTION 'Only the club administrator can change the club settings.' USING ERRCODE = '42501'; END IF;
+  UPDATE public.clubs SET chat_clocking = coalesce(p_on, true) WHERE id = v_club;
+  RETURN jsonb_build_object('chat_clocking', coalesce(p_on, true));
+END;
+$$;
+REVOKE ALL ON FUNCTION public.admin_set_chat_clocking(boolean) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_set_chat_clocking(boolean) TO authenticated;
+
+-- 2. The clock log: which way, and when the chat app says it was sent -----------------------------
+ALTER TABLE public.member_sticker_log ADD COLUMN IF NOT EXISTS sent_at timestamptz;
+ALTER TABLE public.member_sticker_log DROP CONSTRAINT IF EXISTS member_sticker_log_method_valid;
+ALTER TABLE public.member_sticker_log ADD CONSTRAINT member_sticker_log_method_valid CHECK (method IN ('sticker', 'nfc', 'telegram', 'messenger'));
+
+-- Sticker clocking (website, app, chat): the clocking, then one log row.
+CREATE OR REPLACE FUNCTION public.submit_member_sticker_clock(p_code text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_result jsonb := public._member_sticker_clock_core(p_code);
+  v_race public.races%ROWTYPE;
+  v_channel text := coalesce(nullif(current_setting('avilonx.clock_channel', true), ''), 'sticker');
+BEGIN
+  BEGIN
+    IF (v_result ->> 'race_id') IS NOT NULL THEN
+      SELECT * INTO v_race FROM public.races WHERE id = (v_result ->> 'race_id')::bigint;
+    END IF;
+    INSERT INTO public.member_sticker_log (user_id, member_id, club_id, method, code, status, message, race_id, race_name, pigeon_ring, sent_at)
+    VALUES ((SELECT auth.uid()), public.current_member_id(), COALESCE(v_race.club_id, public.current_club_id()), v_channel,
+            left(btrim(p_code), 120), v_result ->> 'status', v_result ->> 'message',
+            v_race.id, COALESCE(v_result ->> 'race', v_race.name), v_result ->> 'pigeon_ring',
+            nullif(current_setting('avilonx.sent_at', true), '')::timestamptz);
+    DELETE FROM public.member_sticker_log WHERE user_id = (SELECT auth.uid()) AND created_at < now() - interval '90 days';
+  EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'Clock log not written: %', SQLERRM;
+  END;
+  RETURN v_result;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.submit_member_sticker_clock(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.submit_member_sticker_clock(text) TO authenticated;
+
+-- 3. Telegram for every member ---------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.member_telegram_status()
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_member bigint := public.current_member_id(); m public.members%ROWTYPE;
+BEGIN
+  IF v_member IS NULL THEN RETURN jsonb_build_object('eligible', false); END IF;
+  SELECT * INTO m FROM public.members WHERE id = v_member;
+  RETURN jsonb_build_object('eligible', true, 'reader_owner', public._member_owns_reader(v_member),
+    'linked', m.telegram_chat_id IS NOT NULL, 'linked_at', m.telegram_linked_at,
+    'bot_username', (SELECT bot_username FROM public.telegram_settings WHERE id = 1),
+    'ready', EXISTS (SELECT 1 FROM public.telegram_settings WHERE id = 1 AND bot_username <> '' AND function_url <> ''));
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.member_telegram_link()
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_member bigint := public.current_member_id(); v_bot text; v_code text := encode(extensions.gen_random_bytes(12), 'hex');
+BEGIN
+  IF v_member IS NULL THEN RAISE EXCEPTION 'Member account required.' USING ERRCODE = '42501'; END IF;
+  SELECT bot_username INTO v_bot FROM public.telegram_settings WHERE id = 1 AND bot_username <> '' AND function_url <> '';
+  IF v_bot IS NULL THEN RAISE EXCEPTION 'Telegram is not set up yet. Ask the AvilonX Super Admin.' USING ERRCODE = '22023'; END IF;
+  UPDATE public.members SET telegram_link_code = v_code, telegram_link_expires_at = now() + interval '30 minutes' WHERE id = v_member;
+  RETURN jsonb_build_object('url', 'https://t.me/' || v_bot || '?start=' || v_code, 'bot_username', v_bot);
+END;
+$$;
+
+-- 4. Clocking from a Telegram chat (the Edge Function, service role only) --------------------------
+-- The member connected to this chat sends a scratch code: clocked as if they
+-- typed it on Clocking → Sticker, logged as "telegram".
+CREATE OR REPLACE FUNCTION public.telegram_sticker_clock(p_chat_id bigint, p_code text, p_sent_at timestamptz DEFAULT NULL)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_user uuid; v_name text; v_result jsonb;
+BEGIN
+  SELECT p.id, m.full_name INTO v_user, v_name
+  FROM public.members AS m JOIN public.app_profiles AS p ON p.member_id = m.id AND p.role = 'member' AND p.is_active
+  WHERE m.telegram_chat_id = p_chat_id ORDER BY p.created_at NULLS LAST LIMIT 1;
+  IF v_user IS NULL THEN RETURN jsonb_build_object('status', 'not_linked'); END IF;
+  -- Act as that member for this one clocking (this transaction only).
+  PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
+  PERFORM set_config('avilonx.clock_channel', 'telegram', true);
+  PERFORM set_config('avilonx.sent_at', coalesce(p_sent_at::text, ''), true);
+  BEGIN
+    v_result := public.submit_member_sticker_clock(p_code);
+  EXCEPTION WHEN OTHERS THEN
+    v_result := jsonb_build_object('status', 'rejected', 'message', SQLERRM);
+  END;
+  RETURN v_result || jsonb_build_object('member', v_name);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.telegram_sticker_clock(bigint, text, timestamptz) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.telegram_sticker_clock(bigint, text, timestamptz) TO service_role;
 
 NOTIFY pgrst, 'reload schema';
 

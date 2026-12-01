@@ -82,6 +82,12 @@ BEGIN
 
   SELECT * INTO v_race FROM public.races WHERE id = v_entry.race_id;
   SELECT c.name INTO v_club FROM public.clubs AS c WHERE c.id = v_race.club_id;
+  -- Clocking by chat (chat-clock.sql): only where the club allows it.
+  IF coalesce(current_setting('avilonx.clock_channel', true), '') IN ('telegram', 'messenger')
+     AND (SELECT (to_jsonb(c) ->> 'chat_clocking') FROM public.clubs AS c WHERE c.id = v_race.club_id) = 'false' THEN
+    RETURN jsonb_build_object('status', 'rejected', 'race_id', v_race.id, 'race', v_race.name, 'pigeon_ring', v_entry.pigeon_ring,
+      'message', format('%s does not allow clocking by chat. Clock in the AvilonX app or on the website.', v_club));
+  END IF;
   IF NOT (v_entry.member_id = ANY(v_on)) THEN
     RETURN jsonb_build_object('status', 'rejected', 'race_id', v_race.id, 'race', v_race.name, 'pigeon_ring', v_entry.pigeon_ring, 'message', format('This sticker is entered in %s (%s), which is switched Off. Turn it On in Settings → My clubs, then try again.', v_race.name, v_club));
   END IF;

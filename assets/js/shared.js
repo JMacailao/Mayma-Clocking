@@ -41,6 +41,11 @@ const toastStack=()=>{
   if(stack&&host&&stack.parentElement!==host)host.append(stack);
   return stack;
 };
+// Message icons, drawn (not emoji): the kind of message, and the sound on / off switch.
+const svgIcon=paths=>`<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${paths}</svg>`;
+const TOAST_ICONS={success:svgIcon('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),error:svgIcon('<path d="M6 6l12 12M18 6L6 18"/>'),info:svgIcon('<path d="M12 11v6"/><circle cx="12" cy="7.2" r=".6" fill="currentColor"/>'),warning:svgIcon('<path d="M12 7v6"/><circle cx="12" cy="17" r=".6" fill="currentColor"/>')};
+const SOUND_ON=svgIcon('<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/>');
+const SOUND_OFF=svgIcon('<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>');
 export const message = (text, kind='info') => {
   const legacy=document.querySelector('[data-message]');if(legacy){legacy.hidden=true;legacy.textContent='';}
   const stack=toastStack();if(!stack)return;
@@ -50,11 +55,11 @@ export const message = (text, kind='info') => {
   const toast=document.createElement('div');
   toast.className=`toast ${kind}${kind==='error'?' is-shaking':''}`;toast.dataset.text=text;toast.dataset.kind=kind;
   if(kind==='error')toast.setAttribute('role','alert');
-  const icon=kind==='error'?'✕':kind==='success'?'✓':'i';
-  toast.innerHTML=`<span class="toast-icon" aria-hidden="true">${icon}</span><span class="toast-text"></span><button class="toast-sound" type="button" aria-label="${soundOn()?'Turn sounds off':'Turn sounds on'}" title="${soundOn()?'Sounds on':'Sounds off'}">${soundOn()?'🔊':'🔇'}</button><button class="toast-close" type="button" aria-label="Close message">×</button>`;
+  const icon=TOAST_ICONS[kind]||TOAST_ICONS.info;
+  toast.innerHTML=`<span class="toast-icon" aria-hidden="true">${icon}</span><span class="toast-text"></span><button class="toast-sound" type="button" aria-label="${soundOn()?'Turn sounds off':'Turn sounds on'}" title="${soundOn()?'Sounds on':'Sounds off'}">${soundOn()?SOUND_ON:SOUND_OFF}</button><button class="toast-close" type="button" aria-label="Close message">×</button>`;
   toast.querySelector('.toast-text').textContent=text;
   toast.querySelector('.toast-close').onclick=()=>toast.remove();
-  toast.querySelector('.toast-sound').onclick=()=>{const on=!soundOn();try{localStorage.setItem(SOUND_KEY,on?'on':'off');}catch{/* storage unavailable */}stack.querySelectorAll('.toast-sound').forEach(button=>{button.textContent=on?'🔊':'🔇';button.title=on?'Sounds on':'Sounds off';button.setAttribute('aria-label',on?'Turn sounds off':'Turn sounds on');});if(on)playFeedback('success');};
+  toast.querySelector('.toast-sound').onclick=()=>{const on=!soundOn();try{localStorage.setItem(SOUND_KEY,on?'on':'off');}catch{/* storage unavailable */}stack.querySelectorAll('.toast-sound').forEach(button=>{button.innerHTML=on?SOUND_ON:SOUND_OFF;button.title=on?'Sounds on':'Sounds off';button.setAttribute('aria-label',on?'Turn sounds off':'Turn sounds on');});if(on)playFeedback('success');};
   stack.append(toast);
   while(stack.children.length>3)stack.firstElementChild.remove();
   toast.dataset.timer=String(setTimeout(()=>toast.remove(),kind==='error'?8000:4500));

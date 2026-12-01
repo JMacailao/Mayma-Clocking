@@ -22,7 +22,7 @@ export async function loadStickerLog(limit = 500) {
 }
 
 const isNfc = row => row.method === 'nfc';
-const method = row => isNfc(row) ? 'NFC tag' : 'Sticker';
+const method = row => ({ nfc: 'NFC tag', telegram: 'Telegram', messenger: 'Messenger' })[row.method] || 'Sticker';
 const codeText = row => isNfc(row) && /^[0-9A-F]+$/.test(row.code || '') ? formatNfcUid(row.code) : row.code || '—';
 const result = row => { const [cls, text] = STICKER_RESULTS[row.status] || ['', row.status || '—']; return `<span class="pc-pill sticker-result ${cls}">${escapeHTML(text)}</span>`; };
 const raceRing = row => [row.race_name, row.pigeon_ring].filter(Boolean).join(' · ') || '—';

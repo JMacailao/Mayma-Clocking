@@ -1,4 +1,5 @@
-// AvilonX Clocking: Telegram bot for loft reader owners (Supabase Edge Function).
+// AvilonX Clocking: Telegram bot (Supabase Edge Function). Members clock by
+// sending the sticker's scratch code; loft reader owners also get results.
 //
 // Deploy as "avilonx-telegram" with JWT verification OFF (Telegram cannot send
 // a Supabase login). Secrets (Edge Functions → Secrets):
@@ -8,7 +9,8 @@
 //
 // It answers three kinds of request:
 //   GET  ?setup=<secret>        connects the bot to this function (once)
-//   POST from Telegram          /start <code> connects a member, /stop disconnects
+//   POST from Telegram          /start <code> connects a member, /stop disconnects,
+//                               any other text is a scratch code to clock (chat-clock.sql)
 //   POST from the database      { outbox_id } sends that message
 const TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const SECRET = Deno.env.get("AVILONX_TELEGRAM_SECRET") ?? "";
@@ -28,6 +30,33 @@ async function rpc(name: string, args: Record<string, unknown>) {
   return response.status === 204 ? null : response.json();
 }
 
+// "01:30:55" from seconds; PH clock time from a UTC time stored without a zone.
+const two = (n: number) => String(n).padStart(2, "0");
+const flight = (s: unknown) => { const t = Math.round(Number(s)); return Number.isFinite(t) && t >= 0 ? `${two(Math.floor(t / 3600))}:${two(Math.floor(t % 3600 / 60))}:${two(t % 60)}` : ""; };
+const phTime = (value: unknown) => {
+  if (!value) return "";
+  const text = String(value).replace(" ", "T"), at = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(text) ? text : `${text}Z`);
+  return Number.isNaN(at.getTime()) ? "" : at.toLocaleTimeString("en-PH", { timeZone: "Asia/Manila", hour: "numeric", minute: "2-digit", second: "2-digit" });
+};
+const HELP = "Send the scratch code of the arriving pigeon's sticker (for example A7K2Q9) to clock it. The arrival time is when AvilonX receives your message.\n\n/stop disconnects this chat.";
+
+// The answer to a scratch code: clocked, already clocked, or why not.
+function clockReply(r: Record<string, unknown>): string {
+  if (r.status === "not_linked") return "This chat is not connected to AvilonX. Open AvilonX → Settings → Telegram and press Connect Telegram.";
+  if (r.status === "accepted" || r.status === "duplicate") {
+    const lines = [
+      r.status === "accepted" ? `✓ Clocked: ${r.pigeon_ring}` : `Already clocked: ${r.pigeon_ring}`,
+      `${r.race}${r.club_name ? ` (${r.club_name})` : ""}`,
+      `Arrival: ${phTime(r.received_at_utc)} (PH)`,
+    ];
+    if (flight(r.flight_seconds)) lines.push(`Flying time: ${flight(r.flight_seconds)}`);
+    if (r.speed_m_per_min != null) lines.push(`Speed: ${Number(r.speed_m_per_min).toLocaleString("en-PH", { maximumFractionDigits: 3 })} m/min`);
+    lines.push(r.status === "accepted" ? "Provisional until the club verifies it. Bring the pigeon for Show up." : "This pigeon already had a receipt.");
+    return lines.join("\n");
+  }
+  return `✗ Not clocked\n${r.message ?? "This code could not be clocked."}`;
+}
+
 async function telegram(method: string, body: Record<string, unknown>) {
   const response = await fetch(`https://api.telegram.org/bot${TOKEN}/${method}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -44,7 +73,7 @@ Deno.serve(async (request) => {
     if (url.searchParams.get("setup") !== SECRET) return reply("AvilonX Telegram bot is running.");
     const here = `${url.origin}${url.pathname}`;
     const result = await telegram("setWebhook", { url: here, secret_token: SECRET, allowed_updates: ["message"] });
-    return reply(result.ok ? "Connected: the bot now answers /start and /stop. You can close this page." : `Telegram said: ${result.description}`, result.ok ? 200 : 400);
+    return reply(result.ok ? "Connected: members can now connect and clock by sending scratch codes. You can close this page." : `Telegram said: ${result.description}`, result.ok ? 200 : 400);
   }
   if (request.method !== "POST") return reply("Method not allowed", 405);
 
@@ -64,14 +93,21 @@ Deno.serve(async (request) => {
         await telegram("sendMessage", {
           chat_id: chatId,
           text: linked?.ok
-            ? `Connected ✅ ${linked.member}\n\nYou will get a message here each time one of your pigeons is clocked. Send /stop to turn it off.`
+            ? `Connected: ${linked.member}\n\n${HELP}`
             : "To connect, open AvilonX → Settings → Telegram and press Connect Telegram (the link works for 30 minutes).",
         });
       } else if (text.startsWith("/stop")) {
         const count = await rpc("telegram_unlink_chat", { p_chat_id: chatId });
         await telegram("sendMessage", { chat_id: chatId, text: count ? "Stopped: no more AvilonX messages here. Connect again from AvilonX → Settings." : "This chat is not connected to AvilonX." });
+      } else if (text.startsWith("/") || !text) {
+        await telegram("sendMessage", { chat_id: chatId, text: HELP });
+      } else if (text.length > 60 || /\s.*\s/.test(text)) {
+        await telegram("sendMessage", { chat_id: chatId, text: `That does not look like a scratch code.\n\n${HELP}` });
       } else {
-        await telegram("sendMessage", { chat_id: chatId, text: "This bot sends AvilonX clocking results. Connect from AvilonX → Settings → Telegram. Send /stop to turn it off." });
+        // A scratch code: clock it now (the server time is the arrival time).
+        const sentAt = message?.date ? new Date(Number(message.date) * 1000).toISOString() : null;
+        const result = await rpc("telegram_sticker_clock", { p_chat_id: chatId, p_code: text, p_sent_at: sentAt });
+        await telegram("sendMessage", { chat_id: chatId, text: clockReply(result ?? {}), reply_to_message_id: message.message_id });
       }
     } catch (error) {
       console.error(error);

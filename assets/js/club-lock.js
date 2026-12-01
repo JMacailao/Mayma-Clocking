@@ -2,6 +2,7 @@
 // out) until the Super Admin reopens it; the Super Admin's warnings pop up for
 // the club admin until closed. Checked at start and every minute (billing.sql).
 import { supabase, escapeHTML, formatDate } from './shared.js';
+import { icon } from './icons.js';
 
 const status = async () => {
   const { data, error } = await supabase.rpc('club_account_status');
@@ -12,7 +13,7 @@ const status = async () => {
 function lockScreen(info, signOut) {
   document.body.classList.add('club-locked');
   document.querySelector('#app-shell').innerHTML = `<main class="club-lock" role="alert"><div class="club-lock-card">
-    <span class="club-lock-icon" aria-hidden="true">🔒</span>
+    <span class="club-lock-icon" aria-hidden="true">${icon('lock', 34)}</span>
     <h1>This club account is closed</h1>
     ${info.club_name ? `<p class="club-lock-club">${escapeHTML(info.club_name)}</p>` : ''}
     ${info.closed_reason ? `<p class="club-lock-reason"><strong>Reason:</strong> ${escapeHTML(info.closed_reason)}</p>` : ''}
@@ -28,7 +29,7 @@ function showWarnings(warnings) {
   fresh.forEach(w => shown.add(w.id));
   const dialog = document.createElement('dialog');
   dialog.className = 'club-warning'; dialog.setAttribute('aria-labelledby', 'club-warning-title');
-  dialog.innerHTML = `<h2 id="club-warning-title">⚠ Message from AvilonX</h2>${fresh.map(w => `<div class="club-warning-item"><p>${escapeHTML(w.message)}</p><span class="small">${escapeHTML(formatDate(w.created_at))}</span></div>`).join('')}
+  dialog.innerHTML = `<h2 id="club-warning-title">${icon('warning', 22)} Message from AvilonX</h2>${fresh.map(w => `<div class="club-warning-item"><p>${escapeHTML(w.message)}</p><span class="small">${escapeHTML(formatDate(w.created_at))}</span></div>`).join('')}
     <div class="form-actions"><a class="button secondary" data-warning-billing href="">See billing</a><button class="button primary" type="button" data-warning-close>Close</button></div>`;
   document.body.append(dialog);
   const billing = dialog.querySelector('[data-warning-billing]');

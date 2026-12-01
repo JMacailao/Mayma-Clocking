@@ -34,7 +34,7 @@ export async function render(view) {
   mountRequests(view);
   mountErrors(view);
   const pushPanel=document.createElement('section');pushPanel.className='panel narrow';pushPanel.hidden=true;view.append(pushPanel);
-  mountPush(pushPanel,{what:'Get a notification on this phone or computer when a club asks for AvilonX on the website.'}).catch(error=>console.warn('Notification settings unavailable:',error));
+  mountPush(pushPanel,{what:'Get a notification on this phone or computer when a club asks for AvilonX on the website or buys credits.'}).catch(error=>console.warn('Notification settings unavailable:',error));
 }
 
 // Requests sent from the landing page's "Get AvilonX for your club" form (landing.sql).
@@ -75,7 +75,7 @@ async function mountErrors(view){
       {key:'username',label:'Who',render:r=>escapeHTML([r.username,r.club_name].filter(Boolean).join(' · ')||'Not signed in')},
       {key:'count',label:'Times',render:r=>String(r.count)},
       {key:'user_agent',label:'Device',render:r=>`<span class="small">${escapeHTML(/Android/.test(r.user_agent)?'Android':/iPhone|iPad/.test(r.user_agent)?'iPhone':/Windows/.test(r.user_agent)?'Windows':/Mac/.test(r.user_agent)?'Mac':'Other')}${r.app_version?` · app ${escapeHTML(r.app_version)}`:''}</span>`}
-    ],'No errors reported. 🎉',false)}`;
+    ],'No errors reported.',false)}`;
     panel.querySelector('[data-reload-errors]').onclick=load;
     const clear=panel.querySelector('[data-clear-errors]');
     if(clear)clear.onclick=async()=>{if(!confirm('Clear every error report?'))return;const {error:clearError}=await supabase.rpc('superadmin_clear_client_errors');if(clearError){message(clearError.message,'error');return;}load();};

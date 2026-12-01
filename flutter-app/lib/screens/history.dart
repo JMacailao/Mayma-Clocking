@@ -159,7 +159,7 @@ class StickerLogCard extends StatelessWidget {
         padding: const EdgeInsets.all(14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            Text(nfc ? 'NFC TAG  ' : 'STICKER  ', style: const TextStyle(color: AvColors.muted, fontSize: 11, fontWeight: FontWeight.w800)),
+            Text('${switch (row['method']) { 'nfc' => 'NFC TAG', 'telegram' => 'TELEGRAM', 'messenger' => 'MESSENGER', _ => 'STICKER' }}  ', style: const TextStyle(color: AvColors.muted, fontSize: 11, fontWeight: FontWeight.w800)),
             Expanded(
               child: Text(code, style: const TextStyle(fontFamily: 'monospace', fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: 1)),
             ),

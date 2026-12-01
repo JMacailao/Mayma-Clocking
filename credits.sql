@@ -10,6 +10,8 @@
 --   an entry does not give credits back (non-refundable).
 -- * Every club starts with 500 free credits (new clubs, and clubs that had
 --   none when this file was first run).
+-- * Notifications (push.sql): the Super Admin gets one when a club asks for
+--   credits; the club admin when their request is approved or declined.
 -- * The Super Admin can add or remove credits with a reason. Warnings and
 --   closing a club account work as before (billing.sql).
 -- The old bills (club_bills, billing_counts) stay readable; birds are no
@@ -133,6 +135,22 @@ DROP TRIGGER IF EXISTS race_entries_billing_count ON public.race_entries;
 DROP TRIGGER IF EXISTS race_entries_credits ON public.race_entries;
 CREATE TRIGGER race_entries_credits AFTER INSERT ON public.race_entries FOR EACH ROW EXECUTE FUNCTION public._credits_charge_entry();
 
+-- A notification on the phone / computer (push.sql), when it is set up. Never fails the caller.
+CREATE OR REPLACE FUNCTION public._credits_notify(p_users uuid[], p_title text, p_body text, p_url text, p_tag text)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_user uuid;
+BEGIN
+  IF to_regprocedure('public._push_queue(uuid,text,text,text,text)') IS NULL THEN RETURN; END IF;
+  FOREACH v_user IN ARRAY coalesce(p_users, '{}') LOOP
+    BEGIN
+      EXECUTE 'SELECT public._push_queue($1, $2, $3, $4, $5)' USING v_user, p_title, p_body, p_url, p_tag;
+    EXCEPTION WHEN OTHERS THEN RAISE WARNING 'Credit notification not sent: %', SQLERRM;
+    END;
+  END LOOP;
+END;
+$$;
+REVOKE ALL ON FUNCTION public._credits_notify(uuid[], text, text, text, text) FROM PUBLIC, anon, authenticated;
+
 -- 4. Club: balance, buying credits ---------------------------------------------------------------------
 -- Club admin and staff: the balance and how many birds it covers.
 CREATE OR REPLACE FUNCTION public.club_credit_status()
@@ -168,6 +186,11 @@ BEGIN
     nullif(left(btrim(coalesce(p_note, '')), 300), ''), p_receipt_path, (SELECT auth.uid()))
   RETURNING * INTO v_row;
   INSERT INTO public.billing_log (club_id, action, detail, created_by) VALUES (v_club, 'credits requested', format('%s credits · %s %s', p_credits, v_row.pay_method, coalesce(v_row.pay_reference, '')), (SELECT auth.uid()));
+  -- Tell the Super Admin(s): a club bought credits and waits for approval.
+  PERFORM public._credits_notify(ARRAY(SELECT p.id FROM public.app_profiles AS p WHERE p.role = 'superadmin' AND p.is_active),
+    (SELECT c.name FROM public.clubs AS c WHERE c.id = v_club) || ' bought ' || to_char(p_credits, 'FM999,999,999') || ' credits',
+    format('₱%s by %s%s. Check the payment and approve it on Billing.', to_char(p_credits, 'FM999,999,999'), v_row.pay_method, coalesce(' · Ref. ' || v_row.pay_reference, '')),
+    'pages/superadmin/billing/index.html', 'credit-request-' || v_row.id);
   RETURN v_row;
 END;
 $$;
@@ -217,6 +240,9 @@ BEGIN
   WHERE id = p_id RETURNING * INTO v_row;
   PERFORM public._credit_change(v_row.club_id, v_row.credits, 'purchase', v_row.receipt_no, v_row.id);
   INSERT INTO public.billing_log (club_id, action, detail, created_by) VALUES (v_row.club_id, 'credits approved', format('%s: %s credits', v_row.receipt_no, v_row.credits), (SELECT auth.uid()));
+  PERFORM public._credits_notify(ARRAY(SELECT p.id FROM public.app_profiles AS p WHERE p.role = 'admin' AND p.is_active AND p.club_id = v_row.club_id),
+    to_char(v_row.credits, 'FM999,999,999') || ' credits added',
+    format('Your credit request was approved (receipt %s). You can enter birds now.', v_row.receipt_no), 'pages/admin/billing/index.html', 'credit-ok-' || v_row.id);
   RETURN v_row;
 END;
 $$;
@@ -231,6 +257,8 @@ BEGIN
   WHERE id = p_id AND status = 'pending' RETURNING * INTO v_row;
   IF v_row.id IS NULL THEN RAISE EXCEPTION 'Only a request still waiting can be declined.' USING ERRCODE = '22023'; END IF;
   INSERT INTO public.billing_log (club_id, action, detail, created_by) VALUES (v_row.club_id, 'credits declined', format('%s credits: %s', v_row.credits, v_row.decision_note), (SELECT auth.uid()));
+  PERFORM public._credits_notify(ARRAY(SELECT p.id FROM public.app_profiles AS p WHERE p.role = 'admin' AND p.is_active AND p.club_id = v_row.club_id),
+    'Credit request declined', format('%s credits: %s', to_char(v_row.credits, 'FM999,999,999'), v_row.decision_note), 'pages/admin/billing/index.html', 'credit-no-' || v_row.id);
   RETURN v_row;
 END;
 $$;
