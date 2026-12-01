@@ -2168,3 +2168,4 @@ body:is([data-view="clocking"],[data-view="member-clocking"]) .topbar::after{bac
 .entries-head .entries-bond-toggle input{width:18px;height:18px;accent-color:#0a5bd3}
 .entries-head .entries-bond-toggle:has(input:disabled){opacity:.65;cursor:not-allowed}
 .entries-bird[hidden]{display:none}
+.race-summary-coords{white-space:pre-wrap}

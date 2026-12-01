@@ -103,15 +103,27 @@ export const peso = (value) => Number(value||0).toLocaleString('en-PH',{maximumF
 export const distanceKm = (meters) => meters===null||meters===undefined||meters===''||!Number.isFinite(Number(meters)) ? '—' : `${(Math.round(Number(meters)/10)/100).toLocaleString('en-PH',{minimumFractionDigits:2,maximumFractionDigits:2})} km`;
 // Coordinates are kept exactly but shown rounded to 2 decimals (e.g. 13.76).
 export const coord2 = (value) => value===null||value===undefined||value===''||!Number.isFinite(Number(value)) ? '—' : Number(value).toFixed(2);
+// Degrees, minutes and seconds (seconds with 2 decimals): 13.039908, 'N', 'S' → "N 13°02'23.67".
+const dms=(value,pos,neg)=>{
+  if(value===null||value===undefined||String(value).trim()===''||!Number.isFinite(Number(value)))return null;
+  const total=Math.round(Math.abs(Number(value))*360000)/100,degrees=Math.floor(total/3600),minutes=Math.floor((total-degrees*3600)/60),seconds=(total-degrees*3600-minutes*60).toFixed(2).padStart(5,'0');
+  return `${Number(value)<0?neg:pos} ${degrees}°${String(minutes).padStart(2,'0')}'${seconds}`;
+};
+// A release point's coordinates as on the race sheets:
+// "North · N 13°02'23.67  E 121°28'41.62" (the sector first, when known).
+export const coordinatesText=(latitude,longitude,sector)=>{
+  const lat=dms(latitude,'N','S'),lon=dms(longitude,'E','W');
+  if(!lat||!lon)return '';
+  return `${sector?`${String(sector).trim()} · `:''}${lat}  ${lon}`;
+};
 // Header of a race on Results and the public results: release point, its
 // coordinates, release time, status and birds clocked of entered (e.g. 9/10).
 export const raceSummaryHtml = (race) => {
-  const coord=(value,pos,neg)=>value==null||value===''||!Number.isFinite(Number(value))?null:`${Math.abs(Number(value)).toFixed(2)}° ${Number(value)<0?neg:pos}`;
-  const lat=coord(race.latitude,'N','S'),lon=coord(race.longitude,'E','W');
+  const coords=coordinatesText(race.latitude,race.longitude,race.sector);
   const entered=Number(race.entered)||0,clocked=Number(race.clocked)||0;
   const item=(label,value,cls='')=>`<div class="race-summary-item${cls}"><dt>${escapeHTML(label)}</dt><dd>${value}</dd></div>`;
   const lap=Number(race.lap)>0?`<p class="race-summary-lap">Lap ${escapeHTML(String(race.lap))}</p>`:'';
-  return `<section class="race-summary"><h3>${escapeHTML(race.name||'Race')} <span class="race-summary-status${race.status==='closed'?' is-closed':''}">${race.status==='closed'?'Closed · final':'Open'}</span></h3>${lap}<dl>${item('Location',escapeHTML(race.location||'—'))}${item('Coordinates',lat&&lon?`${escapeHTML(lat)}, ${escapeHTML(lon)}`:'—')}${item('Release time',escapeHTML(formatDateSeconds(race.release_at_utc)))}${item('Clocked',`<strong>${clocked}/${entered}</strong> <span>birds</span>`,' is-count')}</dl></section>`;
+  return `<section class="race-summary"><h3>${escapeHTML(race.name||'Race')} <span class="race-summary-status${race.status==='closed'?' is-closed':''}">${race.status==='closed'?'Closed · final':'Open'}</span></h3>${lap}<dl>${item('Location',escapeHTML(race.location||'—'))}${item('Coordinates',coords?`<span class="race-summary-coords">${escapeHTML(coords)}</span>`:'—')}${item('Release time',escapeHTML(formatDateSeconds(race.release_at_utc)))}${item('Clocked',`<strong>${clocked}/${entered}</strong> <span>birds</span>`,' is-count')}</dl></section>`;
 };
 export const number = (value) => value==null?'—':Number(value).toLocaleString('en-PH',{maximumFractionDigits:3});
 // A ring number with the entry's ticked remarks after it, e.g. "12345 P1/P2/P3".
