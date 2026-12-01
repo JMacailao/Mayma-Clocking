@@ -99,3 +99,19 @@ export function printCreditReceipt({ request, clubName }) {
   </body></html>`;
   return printHtml(html);
 }
+
+// ---- Where to pay (payment-methods.sql) -------------------------------------------------------------
+export const QR_BUCKET = 'payment-qr';
+// One card per payment method: the QR to scan, the account name and number (copy button), the note.
+export const paymentCardsHtml = (methods, qrUrl) => methods.length ? `<div class="pay-methods">${methods.map(m => `<article class="pay-method${m.is_active === false ? ' is-off' : ''}" data-pay-method="${m.id}">
+  ${m.qr_path ? `<a class="pay-qr" href="${escapeHTML(qrUrl(m.qr_path))}" target="_blank" rel="noopener" title="Open the QR code bigger"><img src="${escapeHTML(qrUrl(m.qr_path))}" alt="${escapeHTML(m.label)} QR code" loading="lazy"></a>` : '<div class="pay-qr is-empty" aria-hidden="true">No QR</div>'}
+  <div class="pay-info"><strong>${escapeHTML(m.label)}</strong>${m.is_active === false ? ' <span class="tag closed">Hidden from clubs</span>' : ''}
+    ${m.account_name ? `<span class="pay-line"><span class="small">Account name</span>${escapeHTML(m.account_name)}</span>` : ''}
+    ${m.account_number ? `<span class="pay-line"><span class="small">Number</span><span class="pay-number">${escapeHTML(m.account_number)}</span><button class="text-button" type="button" data-copy-number="${escapeHTML(m.account_number)}">Copy</button></span>` : ''}
+    ${m.note ? `<span class="small">${escapeHTML(m.note)}</span>` : ''}</div></article>`).join('')}</div>` : '';
+export function bindCopyButtons(root, onCopied) {
+  root.querySelectorAll('[data-copy-number]').forEach(button => button.onclick = async () => {
+    try { await navigator.clipboard.writeText(button.dataset.copyNumber.replace(/\s+/g, '')); onCopied?.(`Copied ${button.dataset.copyNumber}.`); }
+    catch { onCopied?.(`Number: ${button.dataset.copyNumber}`); }
+  });
+}

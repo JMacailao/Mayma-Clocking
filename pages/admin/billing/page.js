@@ -2,16 +2,18 @@
 // (the Super Admin approves each request), the requests and their receipts,
 // and every change to the balance. Bills from before credits stay readable.
 import { supabase, escapeHTML, message, authError, formatDate } from '../../../assets/js/shared.js';
-import { money, credits, requestTag, ledgerTable, printCreditReceipt, RECEIPT_BUCKET, period, statusTag, thisMonth, dateFilterHtml, bindDateFilter, printBill } from '../../../assets/js/billing.js';
+import { money, credits, requestTag, ledgerTable, printCreditReceipt, RECEIPT_BUCKET, QR_BUCKET, paymentCardsHtml, bindCopyButtons, period, statusTag, thisMonth, dateFilterHtml, bindDateFilter, printBill } from '../../../assets/js/billing.js';
 
 const QUICK = [1000, 5000, 10000];
 const day = value => new Date(value).toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
 
 export async function render(view) {
-  const [{ data: status, error }, { data: requests, error: requestsError }, { data: oldBills }] = await Promise.all([
+  const [{ data: status, error }, { data: requests, error: requestsError }, { data: oldBills }, { data: payMethods }] = await Promise.all([
     supabase.rpc('club_credit_status'),
     supabase.from('credit_purchases').select('*').order('requested_at', { ascending: false }).limit(100),
-    Promise.resolve(supabase.rpc('billing_bills', { p_club_id: null })).catch(() => ({ data: [] }))]);
+    Promise.resolve(supabase.rpc('billing_bills', { p_club_id: null })).catch(() => ({ data: [] })),
+    Promise.resolve(supabase.from('payment_methods').select('*').eq('is_active', true).order('sort_order').order('id')).catch(() => ({ data: [] }))]);
+  const methods = payMethods || [], qrUrl = path => supabase.storage.from(QR_BUCKET).getPublicUrl(path).data.publicUrl;
   if (error || requestsError) {
     const text = /club_credit_status|credit_purchases/.test(String((error || requestsError).message || '')) ? 'Credits are not set up yet. Ask the Super Admin to run avilonx-update.sql in the Supabase SQL Editor.' : authError(error || requestsError);
     view.innerHTML = `<div class="notice error">${escapeHTML(text)}</div>`; return;
@@ -24,7 +26,8 @@ export async function render(view) {
     <p>${balance < price ? 'Not enough credits to enter a bird. Buy credits below.' : status.low ? 'Running low. Buy credits before race day.' : 'You can enter birds.'}${Number(status.pending) ? ` <span class="tag pending">${escapeHTML(credits(status.pending_credits))} waiting for approval</span>` : ''}</p>
   </section>
   <section class="panel"><div class="panel-heading"><h3>Buy credits</h3></div>
-    <ol class="credit-steps"><li>Pay AvilonX the amount (₱1 per credit) by GCash, bank transfer or cash. Ask the Super Admin for the payment details.</li><li>Send this request with the reference number or a photo of the receipt.</li><li>The Super Admin checks the payment and approves it. The credits are then added.</li></ol>
+    <ol class="credit-steps"><li>Pay AvilonX the amount (₱1 per credit)${methods.length ? ': scan a QR code below or send to the number shown.' : ' by GCash, bank transfer or cash. Ask the Super Admin for the payment details.'}</li><li>Send this request with the reference number or a photo of the receipt.</li><li>The Super Admin checks the payment and approves it. The credits are then added.</li></ol>
+    ${paymentCardsHtml(methods, qrUrl)}
     <form class="form-grid credit-buy" data-credit-buy>
       <div class="field credit-amount"><span>Credits to buy</span><div class="credit-quick">${QUICK.map(n => `<button class="button secondary" type="button" data-credit-quick="${n}">${n.toLocaleString('en-PH')}</button>`).join('')}</div>
         <input type="number" name="credits" min="100" max="1000000" step="1" required placeholder="e.g. 5000"><small class="small" data-credit-pay>Pay ₱0.00</small></div>
@@ -43,6 +46,7 @@ export async function render(view) {
   ${(oldBills || []).length ? `<details class="panel billing-more"><summary>Old bills (before credits)</summary><ul class="billing-bills">${oldBills.map(b => `<li><div><strong>${escapeHTML(period(b))}</strong> ${statusTag(b)}<br><span class="small">${Number(b.birds).toLocaleString('en-PH')} birds · ${money(b.amount)}${b.invoice_no ? ` · ${escapeHTML(b.invoice_no)}` : ''}</span></div><div class="billing-bill-actions"><button class="button secondary" type="button" data-print-bill="${b.id}">${b.settled_at ? 'Print invoice' : 'Print statement'}</button></div></li>`).join('')}</ul></details>` : ''}`;
 
   // Buy credits.
+  bindCopyButtons(view, text => message(text, 'success'));
   const form = view.querySelector('[data-credit-buy]'), pay = view.querySelector('[data-credit-pay]');
   const showPay = () => { pay.textContent = `Pay ${money(Number(form.elements.credits.value) || 0)}${price > 0 && Number(form.elements.credits.value) ? ` · about ${Math.floor(Number(form.elements.credits.value) / price).toLocaleString('en-PH')} birds` : ''}`; };
   form.elements.credits.addEventListener('input', showPay);

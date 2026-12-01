@@ -879,4 +879,29 @@ DO $$ DECLARE v_user uuid; v_entry bigint; v_race bigint; v_club bigint; r jsonb
   PERFORM set_config('request.jwt.claim.sub', '', true);
 END $$;
 
+-- Payment details: the Super Admin writes them; club admins read the active ones; members nothing.
+DO $$ DECLARE v_super uuid := (SELECT id FROM public.app_profiles WHERE username = 'billsuper'); v_admin uuid := (SELECT id FROM public.app_profiles WHERE username = 'billadmin');
+  v_member uuid := (SELECT id FROM public.app_profiles WHERE role = 'member' AND is_active LIMIT 1); v_failed boolean; n int; BEGIN
+  PERFORM set_config('request.jwt.claim.sub', v_super::text, true);
+  SET LOCAL ROLE authenticated;
+  INSERT INTO public.payment_methods (label, account_name, account_number, qr_path) VALUES ('GCash', 'AvilonX', '0917 000 0000', 'gcash.png');
+  INSERT INTO public.payment_methods (label, account_name, account_number, is_active) VALUES ('Old bank', 'AvilonX', '123', false);
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claim.sub', v_admin::text, true);
+  SET LOCAL ROLE authenticated;
+  SELECT count(*) INTO n FROM public.payment_methods;
+  ASSERT n = 1, 'club admin sees the active payment details only: ' || n;
+  v_failed := false; BEGIN INSERT INTO public.payment_methods (label) VALUES ('Mine'); EXCEPTION WHEN OTHERS THEN v_failed := true; END;
+  ASSERT v_failed, 'club admin cannot add payment details';
+  UPDATE public.payment_methods SET account_number = '999';
+  RESET ROLE;
+  ASSERT (SELECT account_number FROM public.payment_methods WHERE label = 'GCash') = '0917 000 0000', 'club admin cannot change payment details';
+  PERFORM set_config('request.jwt.claim.sub', v_member::text, true);
+  SET LOCAL ROLE authenticated;
+  SELECT count(*) INTO n FROM public.payment_methods;
+  RESET ROLE;
+  ASSERT n = 0, 'members see no payment details';
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+END $$;
+
 SELECT 'All database checks passed.' AS result;

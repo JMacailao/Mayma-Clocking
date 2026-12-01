@@ -2202,3 +2202,19 @@ body:is([data-view="clocking"],[data-view="member-clocking"]) .topbar::after{bac
 .entries-credits{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:#eaf3ff;color:#063a8c;font-weight:700;font-size:13px}
 .entries-credits.is-low{background:#fef3c7;color:#92400e}
 .entries-credits.is-empty{background:#fde7e7;color:#b42323}
+/* Where to pay (Buy credits). */
+.pay-methods{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin:0 0 16px}
+.pay-method{display:flex;gap:14px;align-items:flex-start;padding:14px;border:1px solid var(--line);border-radius:16px;background:#fff}
+.pay-method.is-off{opacity:.6}
+.pay-qr{flex:none;display:grid;place-items:center;width:132px;height:132px;border-radius:12px;background:#f8fafc;border:1px solid var(--line);overflow:hidden}
+.pay-qr img{width:100%;height:100%;object-fit:contain}
+.pay-qr.is-empty{color:var(--muted);font-size:12px}
+.pay-info{display:grid;gap:6px;min-width:0}
+.pay-info>strong{font-size:16px}
+.pay-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px}
+.pay-line .small{width:100%;color:var(--muted)}
+.pay-number{font:700 16px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.03em}
+.pay-admin-list .pay-method{flex-wrap:wrap}
+.pay-admin-actions{display:flex;flex-wrap:wrap;gap:6px;width:100%}
+@media(max-width:420px){.pay-method{flex-direction:column}.pay-qr{width:100%;height:220px}}
+.pay-form{margin:0 0 16px;padding:14px;border:1px dashed var(--line);border-radius:14px}
