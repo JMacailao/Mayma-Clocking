@@ -59,13 +59,29 @@ module.exports = async (page, { open, app, check, BASE, sample, toast }) => {
   await page.click('[data-decline="21"]'); await page.waitForTimeout(300);
   check(JSON.stringify((await rpcs('superadmin_decline_credits'))[0]) === JSON.stringify({ p_id: 21, p_reason: 'Wrong reference' }), 'Decline with a reason');
 
+  // Super Admin: payment details for clubs (GCash / bank, QR image).
+  await open('/repo/pages/superadmin/billing/page.js', sample + data + `F.tables.payment_methods=[];`);
+  check(/No payment details yet/.test(await page.locator('[data-pay-list]').innerText()), 'no payment details yet');
+  await page.click('[data-pay-add]');
+  await page.fill('[data-pay-form] [name=label]', 'GCash'); await page.fill('[data-pay-form] [name=account_name]', 'AvilonX Admin'); await page.fill('[data-pay-form] [name=account_number]', '0917 123 4567');
+  await page.locator('[data-pay-form] [name=qr]').setInputFiles({ name: 'gcash.png', mimeType: 'image/png', buffer: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]) });
+  await page.click('[data-pay-form] [type=submit]'); await page.waitForTimeout(400);
+  const payAdded = await page.evaluate(() => window.FAKE.ops.filter(o => o[0] === 'insert' && o[1] === 'payment_methods').at(-1)?.[2] || {}), qrUpload = await page.evaluate(() => window.FAKE.ops.find(o => o[0] === 'upload' && o[1] === 'payment-qr'));
+  check(payAdded.label === 'GCash' && payAdded.account_number === '0917 123 4567' && payAdded.is_active === true && payAdded.qr_path && qrUpload?.[2] === payAdded.qr_path, `added with its QR image (${JSON.stringify(payAdded)})`);
+  check(/GCash/.test(await page.locator('[data-pay-list]').innerText()) && await page.locator('[data-pay-list] .pay-qr img').count() === 1, 'listed with the QR');
+  await page.click('[data-pay-list] [data-pay-toggle]'); await page.waitForTimeout(300);
+  check(await page.evaluate(() => window.FAKE.ops.some(o => o[0] === 'update' && o[1] === 'payment_methods' && o[2].is_active === false)), 'Hide from clubs');
+
   // Club admin: balance, buy credits, requests, history.
-  const club = sample + data + `F.rpc.club_credit_status={club_id:1,club_name:'JMB Club',balance:1495,bird_price:5,birds_left:299,low:false,pending:1,pending_credits:5000};F.rpc.club_request_credits=a=>({id:22,status:'pending',credits:a.p_credits});F.rpc.club_cancel_credit_request=null;`;
+  const club = sample + data + `F.rpc.club_credit_status={club_id:1,club_name:'JMB Club',balance:1495,bird_price:5,birds_left:299,low:false,pending:1,pending_credits:5000};F.rpc.club_request_credits=a=>({id:22,status:'pending',credits:a.p_credits});F.rpc.club_cancel_credit_request=null;
+    F.tables.payment_methods=[{id:1,label:'GCash',account_name:'AvilonX Admin',account_number:'0917 123 4567',qr_path:'gcash.png',is_active:true,sort_order:0},{id:2,label:'Old bank',account_number:'1',is_active:false,sort_order:1}];`;
   await open('/repo/pages/admin/billing/page.js', club);
   const balance = (await page.locator('[data-credit-balance]').innerText()).replace(/\s+/g, ' ');
   check(/1,495/.test(balance) && /about 299 birds/.test(balance) && /5,000 credits waiting for approval/.test(balance), `balance, birds left, waiting (${balance})`);
   const reqs = await page.locator('.credit-requests').innerText();
   check(/Waiting for approval/.test(reqs) && /Approved/.test(reqs) && /AVX-2026-0007/.test(reqs) && /No payment received/.test(reqs) && (await page.locator('[data-cancel-request]').count()) === 1, 'requests with their status, receipt number and decline reason');
+  const payCard = (await page.locator('.credit-buy').locator('xpath=..').locator('.pay-methods').innerText().catch(() => '')).replace(/\s+/g, ' ');
+  check(/GCash/.test(payCard) && /AvilonX Admin/.test(payCard) && /0917 123 4567/.test(payCard) && await page.locator('.pay-methods .pay-qr img').count() === 1 && !/Old bank/.test(payCard), `Buy credits shows where to pay: QR, name, number (${payCard})`);
   await page.click('[data-credit-quick="5000"]');
   check(/Pay ₱5,000\.00 · about 1,000 birds/.test(await page.locator('[data-credit-pay]').innerText()), 'quick 5,000: pay ₱5,000 for about 1,000 birds');
   await page.click('[data-credit-buy] [type=submit]'); await page.waitForTimeout(200);

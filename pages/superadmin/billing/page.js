@@ -3,12 +3,24 @@
 // club: add or remove credits, price per bird, warning, close / reopen, its
 // credit history and its old bills (billing.sql).
 import { supabase, escapeHTML, message, authError, formatDate, loadSpreadsheetParser } from '../../../assets/js/shared.js';
-import { money, credits, requestTag, ledgerTable, printCreditReceipt, RECEIPT_BUCKET, period, statusTag, printBill } from '../../../assets/js/billing.js';
+import { money, credits, requestTag, ledgerTable, printCreditReceipt, RECEIPT_BUCKET, QR_BUCKET, paymentCardsHtml, bindCopyButtons, period, statusTag, printBill } from '../../../assets/js/billing.js';
 
 export async function render(view) {
   let clubs = [], requests = [];
   view.innerHTML = `<div class="split-heading"><div><h2>Billing</h2><p>Prepaid credits: 1 credit = ₱1. Clubs buy credits; you approve them after checking the payment. Each bird entered uses the club's price in credits. Non-refundable; practice races are free.</p></div></div>
   <section class="panel" data-requests-panel><div class="panel-heading"><h3>Credit requests waiting</h3><span class="count-pill" data-requests-count></span></div><div data-requests></div></section>
+  <section class="panel" data-pay-panel><div class="panel-heading"><div><h3>Payment details for clubs</h3><p class="small">Clubs see these on Billing → Buy credits: scan the QR or send to the number.</p></div><button class="button secondary" type="button" data-pay-add>＋ Add payment details</button></div>
+    <form class="form-grid pay-form" data-pay-form hidden>
+      <label class="field"><span>Name</span><input name="label" maxlength="60" required list="pay-labels" placeholder="e.g. GCash, Maya, BDO"><datalist id="pay-labels"><option>GCash</option><option>Maya</option><option>BDO</option><option>BPI</option><option>Metrobank</option><option>Landbank</option><option>Security Bank</option><option>UnionBank</option></datalist></label>
+      <label class="field"><span>Account name</span><input name="account_name" maxlength="120" placeholder="e.g. Juan Dela Cruz"></label>
+      <label class="field"><span>Account / mobile number</span><input name="account_number" maxlength="60" placeholder="e.g. 0917 123 4567"></label>
+      <label class="field"><span>QR code image</span><input type="file" name="qr" accept="image/png,image/jpeg,image/webp"><small class="small" data-pay-qr-now></small></label>
+      <label class="field"><span>Note (optional)</span><input name="note" maxlength="300" placeholder="e.g. Send a screenshot after paying"></label>
+      <label class="field"><span>Order</span><input type="number" name="sort_order" value="0" step="1"></label>
+      <label class="billing-check"><input type="checkbox" name="is_active" checked> Show to clubs</label>
+      <div class="form-actions"><button class="button primary" type="submit">Save</button><button class="button secondary" type="button" data-pay-cancel>Cancel</button></div>
+    </form>
+    <div class="pay-admin-list" data-pay-list></div></section>
   <section class="panel"><div class="panel-heading"><h3>Clubs</h3><div class="billing-toolbar"><span class="count-pill" data-club-totals></span><button class="button secondary" type="button" data-bill-export>Export Excel</button></div></div><div data-bill-table></div></section>
   <dialog class="billing-dialog" data-club-dialog aria-labelledby="billing-club-title"><section class="panel" data-club-panel></section></dialog>`;
   const table = view.querySelector('[data-bill-table]'), dialog = view.querySelector('[data-club-dialog]'), panel = view.querySelector('[data-club-panel]');
@@ -22,6 +34,65 @@ export async function render(view) {
     const box = document.createElement('dialog'); box.className = 'credit-receipt-dialog'; box.setAttribute('aria-label', 'Payment receipt');
     box.innerHTML = `<div class="credit-receipt-head"><strong>Payment receipt</strong><button class="race-point-close" type="button" aria-label="Close">×</button></div>${/\.pdf$/i.test(path) ? `<iframe src="${escapeHTML(data.signedUrl)}" title="Payment receipt"></iframe>` : `<img src="${escapeHTML(data.signedUrl)}" alt="Payment receipt">`}`;
     document.body.append(box); box.querySelector('button').onclick = () => box.close(); box.addEventListener('close', () => box.remove()); box.showModal();
+  };
+
+  // Payment details for clubs (payment-methods.sql): add, edit, hide, remove, with a QR image.
+  const payForm = view.querySelector('[data-pay-form]'), payList = view.querySelector('[data-pay-list]');
+  const qrUrl = path => supabase.storage.from(QR_BUCKET).getPublicUrl(path).data.publicUrl;
+  let payMethods = [], editing = null;
+  const openPayForm = method => {
+    editing = method || null; payForm.reset(); payForm.hidden = false;
+    for (const name of ['label', 'account_name', 'account_number', 'note']) payForm.elements[name].value = method?.[name] || '';
+    payForm.elements.sort_order.value = method?.sort_order ?? payMethods.length;
+    payForm.elements.is_active.checked = method ? method.is_active !== false : true;
+    payForm.querySelector('[data-pay-qr-now]').textContent = method?.qr_path ? 'A QR image is saved. Choose a new one to replace it.' : 'PNG or JPG, up to 2 MB.';
+    payForm.elements.label.focus();
+  };
+  const loadPay = async () => {
+    const { data, error } = await supabase.from('payment_methods').select('*').order('sort_order').order('id');
+    if (error) { payList.innerHTML = `<p class="notice warning">${escapeHTML(/payment_methods/.test(error.message || '') ? 'Payment details are not set up yet. Run avilonx-update.sql in the Supabase SQL Editor.' : authError(error))}</p>`; return; }
+    payMethods = data || [];
+    payList.innerHTML = payMethods.length ? paymentCardsHtml(payMethods, qrUrl) : '<p class="small">No payment details yet. Add your GCash or bank account so clubs know where to pay.</p>';
+    payList.querySelectorAll('[data-pay-method]').forEach(card => {
+      const m = payMethods.find(x => String(x.id) === card.dataset.payMethod);
+      card.insertAdjacentHTML('beforeend', `<div class="pay-admin-actions"><button class="button secondary" type="button" data-pay-edit>Edit</button><button class="button secondary" type="button" data-pay-toggle>${m.is_active ? 'Hide from clubs' : 'Show to clubs'}</button><button class="text-button danger-text" type="button" data-pay-remove>Remove</button></div>`);
+      card.querySelector('[data-pay-edit]').onclick = () => openPayForm(m);
+      card.querySelector('[data-pay-toggle]').onclick = async () => { const { error: toggleError } = await supabase.from('payment_methods').update({ is_active: !m.is_active, updated_at: new Date().toISOString() }).eq('id', m.id); if (toggleError) { message(authError(toggleError), 'error'); return; } message(m.is_active ? 'Hidden from clubs.' : 'Shown to clubs.', 'success'); loadPay(); };
+      card.querySelector('[data-pay-remove]').onclick = async () => {
+        if (!confirm(`Remove ${m.label}${m.account_number ? ` (${m.account_number})` : ''}? Clubs will no longer see it.`)) return;
+        const { error: removeError } = await supabase.from('payment_methods').delete().eq('id', m.id);
+        if (removeError) { message(authError(removeError), 'error'); return; }
+        if (m.qr_path) await supabase.storage.from(QR_BUCKET).remove([m.qr_path]);
+        message('Removed.', 'success'); loadPay();
+      };
+    });
+    bindCopyButtons(payList, text => message(text, 'success'));
+  };
+  view.querySelector('[data-pay-add]').onclick = () => openPayForm(null);
+  payForm.querySelector('[data-pay-cancel]').onclick = () => { payForm.hidden = true; editing = null; };
+  payForm.onsubmit = async event => {
+    event.preventDefault();
+    const file = payForm.elements.qr.files[0], button = payForm.querySelector('[type=submit]');
+    const row = { label: payForm.elements.label.value.trim(), account_name: payForm.elements.account_name.value.trim() || null, account_number: payForm.elements.account_number.value.trim() || null,
+      note: payForm.elements.note.value.trim() || null, sort_order: Number(payForm.elements.sort_order.value) || 0, is_active: payForm.elements.is_active.checked, updated_at: new Date().toISOString() };
+    if (row.label.length < 2) { message('Enter the name, for example GCash or BDO.', 'error'); return; }
+    if (!file && !editing?.qr_path && !row.account_number) { message('Add the account number or a QR code image.', 'error'); return; }
+    if (file && file.size > 2 * 1024 * 1024) { message('The QR image is over 2 MB. Choose a smaller one.', 'error'); return; }
+    button.disabled = true;
+    try {
+      let oldQr = null;
+      if (file) {
+        const ext = (file.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'png', path = `${Date.now()}.${ext}`;
+        const { error: uploadError } = await supabase.storage.from(QR_BUCKET).upload(path, file, { contentType: file.type || 'image/png', upsert: false });
+        if (uploadError) throw new Error(`The QR image could not be uploaded: ${uploadError.message}`);
+        row.qr_path = path; oldQr = editing?.qr_path || null;
+      }
+      const { error: saveError } = editing ? await supabase.from('payment_methods').update(row).eq('id', editing.id) : await supabase.from('payment_methods').insert(row);
+      if (saveError) { if (row.qr_path) await supabase.storage.from(QR_BUCKET).remove([row.qr_path]); throw new Error(authError(saveError)); }
+      if (oldQr) await supabase.storage.from(QR_BUCKET).remove([oldQr]);
+      message(editing ? 'Payment details saved.' : 'Payment details added. Clubs see them on Buy credits.', 'success');
+      payForm.hidden = true; editing = null; await loadPay();
+    } catch (saveError) { message(saveError.message, 'error'); } finally { button.disabled = false; }
   };
 
   const drawRequests = () => {
@@ -125,5 +196,5 @@ export async function render(view) {
     });
   }
   dialog.addEventListener('close', () => { delete panel.dataset.club; });
-  await load();
+  await Promise.all([load(), loadPay()]);
 }
