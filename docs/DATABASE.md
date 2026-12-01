@@ -26,7 +26,8 @@ checklist** page shows which parts are done.
 | `race-tag-expiry.sql` | RFID tag expiry per race, applied to its entries. |
 | `club-settings.sql` | Club settings: whether RFID entries need the sticker (required or optional). |
 | `account-devices.sql` | One device per account (Club settings): signing in elsewhere asks first and signs the other device out. |
-| `telegram.sql` | Results on Telegram for members who own a loft reader (see [TELEGRAM.md](TELEGRAM.md)). |
+| `telegram.sql` | The Telegram bot: members connect it; loft reader owners get results (see [TELEGRAM.md](TELEGRAM.md)). |
+| `chat-clock.sql` | Members clock by sending the scratch code to the Telegram bot; the club can turn it off. |
 | `push.sql` | Push notifications on the website and Android app (see [PUSH.md](PUSH.md)). |
 | `landing.sql` | Home page: "Racing today" and club requests from the "Get AvilonX for your club" form. |
 | `season-standings.sql` | Member loft reader status (taps waiting to send) and season standings (loft points, ace pigeons). |

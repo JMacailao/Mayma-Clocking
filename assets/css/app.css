@@ -2229,3 +2229,4 @@ body:is([data-view="clocking"],[data-view="member-clocking"]) .topbar::after{bac
 #club-warning-title{display:flex;align-items:center;gap:8px}
 #club-warning-title .icon{color:#d97706}
 .entry-locked .icon{vertical-align:-2px}
+.telegram-secret code{word-break:break-all;font-size:13px;padding:4px 8px;border-radius:6px;background:#eef3fb}

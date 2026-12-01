@@ -1,5 +1,6 @@
 import { supabase, escapeHTML } from '../../../assets/js/shared.js';
 import { mountAccountEmail } from '../../../assets/js/account-email.js';
+import { mountTelegramSetup } from './telegram.js';
 
 // What each setup part adds, in the order avilonx-update.sql runs them.
 const PARTS=[
@@ -20,7 +21,7 @@ const PARTS=[
   ['club-settings','Club settings (sticker for RFID entries)'],
   ['account-devices','One device per account'],
   ['password-reset','Forgot password by email'],
-  ['telegram','Telegram results for loft reader owners'],
+  ['telegram','Telegram bot (clock by Telegram, results)'],
   ['race-point-recalc','Editing a race point recalculates the results'],
   ['clock-videos','Short videos of clockings'],
   ['club-logo','Club logo'],
@@ -35,6 +36,7 @@ const PARTS=[
 export async function render(view){
   view.innerHTML=`<div class="split-heading"><div><h2>Setup checklist</h2><p>Anything red? Run <strong>avilonx-update.sql</strong> in the Supabase SQL Editor, then press Check again.</p></div><button class="button secondary" type="button" data-recheck>Check again</button></div>
   <section class="panel narrow" data-email-panel></section>
+  <section class="panel narrow" data-telegram-panel></section>
   <section class="panel"><div data-setup-list><p class="small">Checking…</p></div></section>
   <section class="panel"><h3>How to update the database</h3><ol class="setup-steps"><li>Open Supabase → your project → <strong>SQL Editor</strong> → <strong>New query</strong>.</li><li>Paste the whole of <strong>avilonx-update.sql</strong> (from the AvilonX files) and press <strong>Run</strong>.</li><li>Come back here and press <strong>Check again</strong>.</li></ol><p class="small">A brand-new database first needs <strong>schema.sql</strong> and <strong>supabase-auth.sql</strong>, once.</p></section>`;
   const list=view.querySelector('[data-setup-list]');
@@ -48,5 +50,6 @@ export async function render(view){
   view.querySelector('[data-recheck]').onclick=check;
   // The Super Admin's own email for Forgot password?.
   mountAccountEmail(view.querySelector('[data-email-panel]')).catch(error=>console.warn(error));
+  mountTelegramSetup(view.querySelector('[data-telegram-panel]')).catch(error=>console.warn('Telegram setup unavailable:',error));
   await check();
 }

@@ -924,4 +924,40 @@ DO $$ DECLARE v_super uuid := (SELECT id FROM public.app_profiles WHERE username
   PERFORM set_config('request.jwt.claim.sub', '', true);
 END $$;
 
+-- Telegram clocking: a connected chat sends the scratch code; same rules as the website; the club can turn it off.
+DO $$ DECLARE v_user uuid; v_member bigint; v_entry bigint; v_race bigint; v_club bigint; r jsonb; BEGIN
+  SELECT e.id, e.race_id INTO v_entry, v_race FROM public.race_entries e WHERE e.barcode = '222';
+  SELECT club_id INTO v_club FROM public.races WHERE id = v_race;
+  SELECT p.id, p.member_id INTO v_user, v_member FROM public.app_profiles p JOIN public.members m ON m.id = p.member_id WHERE m.member_no = '161' AND m.club_id = v_club;
+  -- Every member can connect Telegram now (not only loft reader owners).
+  INSERT INTO public.telegram_settings (id, bot_username, function_url, secret) VALUES (1, 'AvilonXBot', 'https://x.test/fn', 's') ON CONFLICT (id) DO UPDATE SET bot_username = 'AvilonXBot', function_url = 'https://x.test/fn';
+  PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
+  ASSERT (public.member_telegram_status()->>'eligible')::boolean, 'every member can connect Telegram';
+  r := public.member_telegram_link();
+  ASSERT r->>'url' LIKE 'https://t.me/AvilonXBot?start=%', 'connect link: ' || r::text;
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  ASSERT (public.telegram_link_by_code(split_part(r->>'url', '=', 2), 777001))->>'ok' = 'true', 'the chat is connected';
+  ASSERT public.telegram_sticker_clock(777999, '222')->>'status' = 'not_linked', 'an unknown chat cannot clock';
+  DELETE FROM public.clock_events WHERE race_entry_id = v_entry;
+  DELETE FROM public.member_sticker_attempts;
+  UPDATE public.races SET status = 'open', release_at_utc = (now() AT TIME ZONE 'UTC') - interval '1 hour', end_date = current_date + 3 WHERE id = v_race;
+  -- The club turned chat clocking off: refused, nothing clocked.
+  UPDATE public.clubs SET chat_clocking = false WHERE id = v_club;
+  r := public.telegram_sticker_clock(777001, '222', now() - interval '2 seconds');
+  ASSERT r->>'status' = 'rejected' AND r->>'message' LIKE '%does not allow clocking by chat%', 'club off: refused: ' || r::text;
+  ASSERT NOT EXISTS (SELECT 1 FROM public.clock_events WHERE race_entry_id = v_entry), 'club off: not clocked';
+  UPDATE public.clubs SET chat_clocking = true WHERE id = v_club;
+  r := public.telegram_sticker_clock(777001, '222', now() - interval '2 seconds');
+  ASSERT r->>'status' = 'accepted' AND r->>'race' IS NOT NULL AND r->>'member' IS NOT NULL, 'clocked from Telegram: ' || r::text;
+  ASSERT (SELECT count(*) FROM public.member_sticker_log WHERE user_id = v_user AND method = 'telegram' AND status = 'accepted' AND code = '222' AND sent_at IS NOT NULL) = 1, 'in the clock log as Telegram, with the sent time';
+  ASSERT public.telegram_sticker_clock(777001, '222')->>'status' = 'duplicate', 'second time: the receipt';
+  ASSERT public.telegram_sticker_clock(777001, 'WRONG1')->>'message' LIKE '%tries left%', 'a wrong code counts like on the website';
+  ASSERT current_setting('avilonx.clock_channel', true) IS DISTINCT FROM 'nothing', 'settings stay inside the call';
+  -- Website clocking is still logged as Sticker.
+  ASSERT (SELECT count(*) FROM public.member_sticker_log WHERE method = 'sticker') > 0, 'website codes stay Sticker';
+  DELETE FROM public.member_sticker_attempts;
+  DELETE FROM public.clock_events WHERE race_entry_id = v_entry;
+  UPDATE public.members SET telegram_chat_id = NULL WHERE id = v_member;
+END $$;
+
 SELECT 'All database checks passed.' AS result;

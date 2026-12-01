@@ -17,11 +17,17 @@ async function loadFunction() {
     const json = data => ({ ok: true, status: 200, json: async () => data, text: async () => JSON.stringify(data) });
     if (String(url).includes('/rpc/telegram_link_by_code')) return json(body.p_code === 'goodcode0123456789' ? { ok: true, member: 'Ana Cruz' } : { ok: false });
     if (String(url).includes('/rpc/telegram_take_message')) return json({ chat_id: 42, text: 'PH-1 was clocked' });
+    if (String(url).includes('/rpc/telegram_sticker_clock')) return json(({
+      A7K2Q9: { status: 'accepted', pigeon_ring: 'PH-1', race: 'Lipa Derby', club_name: 'JMB Club', received_at_utc: '2026-12-01 01:41:07', flight_seconds: 7867, speed_m_per_min: 1203.5544 },
+      OLD123: { status: 'duplicate', pigeon_ring: 'PH-2', race: 'Lipa Derby', received_at_utc: '2026-12-01 01:00:00' },
+      NOPE12: { status: 'rejected', message: 'This code does not match a sticker registered to you in any race. 9 tries left.' },
+    })[body.p_code] ?? { status: 'not_linked' });
     if (String(url).includes('/rpc/')) return json(1);
     return json({ ok: true });
   };
   const source = stripTypeScriptTypes(readFileSync(new URL('../../supabase/functions/avilonx-telegram/index.ts', import.meta.url), 'utf8'));
-  await import(`data:text/javascript,${encodeURIComponent(source)}`);
+  // A fresh copy each time (the same text would come from the module cache and not register again).
+  await import(`data:text/javascript,${encodeURIComponent(`${source}\n// load ${Math.random()}`)}`);
   return { handler, calls };
 }
 
@@ -36,7 +42,8 @@ test('Telegram bot: setup, connecting a member, sending a result, refusing stran
   response = await handler(new Request(base, { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'sekret' }, body: JSON.stringify({ message: { chat: { id: 42 }, text: '/start goodcode0123456789' } }) }));
   assert.equal(response.status, 200);
   assert.deepEqual(calls.find(c => c.url.endsWith('/rpc/telegram_link_by_code')).body, { p_code: 'goodcode0123456789', p_chat_id: 42 });
-  assert.match(calls.at(-1).body.text, /Connected ✅ Ana Cruz/);
+  assert.match(calls.at(-1).body.text, /^Connected: Ana Cruz/);
+  assert.match(calls.at(-1).body.text, /scratch code/, 'tells the member how to clock');
 
   response = await handler(new Request(base, { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'wrong' }, body: '{}' }));
   assert.equal(response.status, 403, 'fake Telegram requests are refused');
@@ -50,4 +57,35 @@ test('Telegram bot: setup, connecting a member, sending a result, refusing stran
   const sent = calls.slice(before);
   assert.deepEqual(sent.find(c => c.url.includes('/sendMessage')).body, { chat_id: 42, text: 'PH-1 was clocked' });
   assert.deepEqual(sent.find(c => c.url.endsWith('/rpc/telegram_mark_sent')).body, { p_id: 7, p_error: null });
+});
+
+test('Telegram bot: a scratch code clocks the pigeon and the bot answers', async () => {
+  const { handler, calls } = await loadFunction();
+  const base = 'https://x.supabase.co/functions/v1/avilonx-telegram';
+  const send = async (text, chat = 42) => {
+    const before = calls.length;
+    await handler(new Request(base, { method: 'POST', headers: { 'x-telegram-bot-api-secret-token': 'sekret' }, body: JSON.stringify({ message: { message_id: 5, date: 1764553267, chat: { id: chat }, text } }) }));
+    const made = calls.slice(before);
+    return { clock: made.find(c => c.url.endsWith('/rpc/telegram_sticker_clock'))?.body, reply: made.find(c => c.url.includes('/sendMessage'))?.body };
+  };
+  let r = await send(' A7K2Q9 ');
+  assert.deepEqual(r.clock, { p_chat_id: 42, p_code: 'A7K2Q9', p_sent_at: '2025-12-01T01:41:07.000Z' }, 'the code and the time Telegram says it was sent');
+  assert.match(r.reply.text, /^✓ Clocked: PH-1/);
+  assert.match(r.reply.text, /Lipa Derby \(JMB Club\)/);
+  assert.match(r.reply.text, /Arrival: 9:41:07\sAM \(PH\)/);
+  assert.match(r.reply.text, /Flying time: 02:11:07/);
+  assert.match(r.reply.text, /Speed: 1,203\.554 m\/min/);
+  assert.equal(r.reply.reply_to_message_id, 5, 'answers the message with the code');
+  r = await send('OLD123');
+  assert.match(r.reply.text, /^Already clocked: PH-2/);
+  r = await send('NOPE12');
+  assert.match(r.reply.text, /^✗ Not clocked\nThis code does not match a sticker registered to you in any race\. 9 tries left\./);
+  r = await send('ABC999', 77);
+  assert.match(r.reply.text, /not connected to AvilonX/);
+  r = await send('hello how are you today');
+  assert.equal(r.clock, undefined, 'a sentence is not sent as a code');
+  assert.match(r.reply.text, /does not look like a scratch code/);
+  r = await send('/help');
+  assert.equal(r.clock, undefined);
+  assert.match(r.reply.text, /Send the scratch code/);
 });
