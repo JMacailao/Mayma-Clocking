@@ -60,3 +60,42 @@ export function printBill({ bill, clubName, entries = null }) {
 export const birdsTable = list => list.length ? `<div class="table-scroll"><table class="billing-birds"><thead><tr><th>Encoded</th><th>Race</th><th>Member</th><th>Ring</th><th>Price</th></tr></thead><tbody>${list.map(e => `<tr${e.deleted ? ' class="is-deleted"' : ''}>
   <td data-label="Encoded">${escapeHTML(formatDate(e.encoded_at))}</td><td data-label="Race">${escapeHTML(e.race_name || '—')}</td><td data-label="Member">${escapeHTML(e.member_no || '')} ${escapeHTML(e.member_name || '')}</td>
   <td data-label="Ring">${escapeHTML(e.pigeon_ring || '—')}${e.deleted ? ' <span class="tag closed">Deleted · billed</span>' : ''}</td><td data-label="Price">${money(e.price)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="small">No birds encoded in these dates.</p>';
+
+// ---- Prepaid credits (credits.sql) ---------------------------------------------------------------
+export const credits = value => `${Number(value || 0).toLocaleString('en-PH', { maximumFractionDigits: 2 })} credit${Number(value) === 1 ? '' : 's'}`;
+export const RECEIPT_BUCKET = 'credit-receipts';
+const REQUEST_TAGS = { pending: ['pending', 'Waiting for approval'], approved: ['verified', 'Approved'], declined: ['rejected', 'Declined'], cancelled: ['closed', 'Cancelled'] };
+export const requestTag = r => { const [cls, text] = REQUEST_TAGS[r.status] || ['', r.status]; return `<span class="tag ${cls}">${escapeHTML(text)}</span>`; };
+const LEDGER_KINDS = { starter: 'Free starting credits', purchase: 'Credits bought', entry: 'Bird entered', adjust: 'Adjusted by the Super Admin' };
+const ledgerWhat = l => l.kind === 'entry'
+  ? `Bird entered · ${escapeHTML(l.race_name || '')}<br><span class="small">${escapeHTML([l.member_no, l.member_name].filter(Boolean).join(' '))}${l.pigeon_ring ? ` · ${escapeHTML(l.pigeon_ring)}` : ''}</span>`
+  : `${escapeHTML(LEDGER_KINDS[l.kind] || l.kind)}${l.note ? `<br><span class="small">${escapeHTML(l.note)}</span>` : ''}`;
+// Every change to the balance: + bought / starting / added, − birds entered / removed.
+export const ledgerTable = list => list.length ? `<div class="table-scroll"><table class="credit-ledger"><thead><tr><th>Date · PH</th><th>What</th><th class="r">Credits</th><th class="r">Balance</th></tr></thead><tbody>${list.map(l => `<tr>
+  <td data-label="Date · PH">${escapeHTML(formatDate(l.created_at))}</td><td data-label="What">${ledgerWhat(l)}</td>
+  <td data-label="Credits" class="r credit-change ${Number(l.change) < 0 ? 'is-minus' : 'is-plus'}">${Number(l.change) > 0 ? '+' : '−'}${Math.abs(Number(l.change)).toLocaleString('en-PH', { maximumFractionDigits: 2 })}</td>
+  <td data-label="Balance" class="r">${Number(l.balance_after).toLocaleString('en-PH', { maximumFractionDigits: 2 })}</td></tr>`).join('')}</tbody></table></div>` : '<p class="small">No credit changes in these dates.</p>';
+
+// Printable official receipt for approved credits (from this page, no new tab).
+export function printCreditReceipt({ request, clubName }) {
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>Receipt ${escapeHTML(request.receipt_no)} · ${escapeHTML(clubName)}</title><style>
+  @page{margin:16mm}*{box-sizing:border-box}body{margin:0;font:13px/1.5 Arial,Helvetica,sans-serif;color:#111}
+  .head{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;border-bottom:2px solid #00345f;padding-bottom:12px}
+  .brand{font-size:22px;font-weight:800;color:#00345f}.small{color:#555;font-size:12px}h1{margin:0;font-size:20px;text-align:right}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px 30px;margin:18px 0}.grid b{display:block;font-size:11px;color:#555;text-transform:uppercase;letter-spacing:.05em}
+  table{width:100%;border-collapse:collapse;margin-top:10px}th,td{padding:7px 8px;border-bottom:1px solid #ddd;text-align:left}th{background:#f1f5f9;font-size:11px;text-transform:uppercase}.r{text-align:right}
+  .total td{font-weight:800;font-size:15px;border-top:2px solid #111}
+  .stamp{display:inline-block;margin-top:18px;padding:6px 18px;border:4px solid #15803d;color:#15803d;font-size:26px;font-weight:900;letter-spacing:.12em;transform:rotate(-4deg)}
+  .note{margin-top:22px;color:#555;font-size:12px}
+  </style></head><body>
+  <div class="head"><div><div class="brand">AvilonX</div><div class="small">Pigeon race clocking · www.avilonx.site</div></div><div><h1>OFFICIAL RECEIPT</h1><div class="small" style="text-align:right">No. ${escapeHTML(request.receipt_no)}</div></div></div>
+  <div class="grid"><div><b>Received from</b>${escapeHTML(clubName)}</div><div><b>Date approved</b>${escapeHTML(formatDate(request.decided_at))}</div>
+  <div><b>Payment</b>${escapeHTML(request.pay_method || '')}${request.pay_reference ? ` · Ref. ${escapeHTML(request.pay_reference)}` : ''}</div><div><b>Requested</b>${escapeHTML(formatDate(request.requested_at))}</div></div>
+  <table><thead><tr><th>Description</th><th class="r">Credits</th><th class="r">Amount</th></tr></thead><tbody>
+  <tr><td>AvilonX prepaid credits (1 credit = ₱1)</td><td class="r">${Number(request.credits).toLocaleString('en-PH')}</td><td class="r">${money(request.amount)}</td></tr>
+  <tr class="total"><td>Total paid</td><td></td><td class="r">${money(request.amount)}</td></tr></tbody></table>
+  <div class="stamp">PAID</div>${request.decision_note ? `<p class="small">Note: ${escapeHTML(request.decision_note)}</p>` : ''}
+  <p class="note">Each bird entered in a race entry uses credits equal to the club's price per bird. Practice races are free. Credits are non-refundable; deleting an entry does not give its credits back.</p>
+  </body></html>`;
+  return printHtml(html);
+}

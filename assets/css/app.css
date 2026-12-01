@@ -2180,3 +2180,25 @@ body:is([data-view="clocking"],[data-view="member-clocking"]) .topbar::after{bac
 .sticker-log .sticker-result.is-dq{background:#fde7e7;color:#b42323}
 .sticker-log td[data-label="Reason"]{white-space:normal;min-width:220px}
 .sticker-method{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+/* Prepaid credits (Billing). */
+.credit-balance{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 24px;margin:0 0 16px;padding:20px 22px;border-radius:18px;background:linear-gradient(135deg,#063a8c,#0a5bd3);color:#fff;box-shadow:0 10px 30px rgba(10,91,211,.25)}
+.credit-balance>div{display:grid;gap:2px}
+.credit-balance-label{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;opacity:.85}
+.credit-balance strong{font-size:40px;line-height:1.1;font-weight:800;letter-spacing:-.02em}
+.credit-balance p{margin:0;max-width:420px;font-size:14px}
+.credit-balance .tag{margin-left:4px}
+.credit-balance.is-low{background:linear-gradient(135deg,#9a5b00,#e08a00)}
+.credit-balance.is-empty{background:linear-gradient(135deg,#8f1d1d,#d33b3b)}
+.credit-steps{margin:0 0 14px;padding-left:20px;color:var(--muted);font-size:13px;display:grid;gap:4px}
+.credit-amount{grid-column:1/-1}
+.credit-quick{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 6px}
+.credit-ledger .r{text-align:right;white-space:nowrap}
+.credit-change.is-plus{color:var(--ok);font-weight:700}
+.credit-change.is-minus{color:var(--bad);font-weight:700}
+.credit-receipt-dialog{width:min(720px,calc(100vw - 24px));border:0;border-radius:16px;padding:14px}
+.credit-receipt-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.credit-receipt-dialog img{display:block;max-width:100%;max-height:75vh;margin:auto;border-radius:10px}
+.credit-receipt-dialog iframe{width:100%;height:75vh;border:0}
+.entries-credits{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:#eaf3ff;color:#063a8c;font-weight:700;font-size:13px}
+.entries-credits.is-low{background:#fef3c7;color:#92400e}
+.entries-credits.is-empty{background:#fde7e7;color:#b42323}
