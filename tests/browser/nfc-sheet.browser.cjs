@@ -25,4 +25,10 @@ module.exports = async (page, { open, check, sample, OUT }) => {
   await page.keyboard.type('04A2B3C5', { delay: 10 }); await page.keyboard.press('Enter'); await page.waitForTimeout(600);
   check(/Scan Complete/.test(await page.locator('.nfc-sheet h2').innerText()), 'a USB reader tap completes the scan');
   await page.locator('.nfc-sheet').screenshot({ path: `${OUT}/nfc-sheet-done.png` });
+  // A refused tap comes back as { status: 'rejected', message } (nfc-log.sql): Not clocked, with the reason.
+  await page.evaluate(() => { window.FAKE.rpc.submit_member_nfc_clock = { status: 'rejected', tag: '04A2B3C6', message: 'This NFC tag is not on any of your pigeons in an open race.' }; });
+  await page.click('[data-sheet-next]').catch(() => {});
+  await page.keyboard.type('04A2B3C6', { delay: 10 }); await page.keyboard.press('Enter'); await page.waitForTimeout(600);
+  const refused = (await page.locator('.nfc-sheet').innerText()).replace(/\s+/g, ' ');
+  check(/Not clocked/.test(refused) && /not on any of your pigeons/.test(refused) && !/Already clocked|Scan Complete/.test(refused), `a refused tap shows Not clocked with the reason (${refused})`);
 };

@@ -96,11 +96,12 @@ void main() {
     expect(parseRelease({'tag_name': 'android-1.0.6', 'assets': []}), isNull);
   });
 
-  testWidgets('Sticker log card: code, result, time and reason', (t) async {
+  testWidgets('Clock log card: sticker code or NFC tag, result, time and reason', (t) async {
     await t.pumpWidget(const MaterialApp(
       home: Scaffold(
         body: Column(children: [
           StickerLogCard({'code': 'A7K2Q9', 'status': 'accepted', 'race_name': 'Lipa Derby', 'pigeon_ring': 'PH-1', 'created_at': '2026-12-01T01:41:07+00:00'}),
+          StickerLogCard({'method': 'nfc', 'code': '04A2B3C4', 'status': 'rejected', 'message': 'Lipa Derby has not been released yet.', 'created_at': '2026-12-01T01:39:00+00:00'}),
           StickerLogCard({'code': 'A7K2QG', 'status': 'rejected', 'message': 'This code does not match a sticker registered to you in any race. 9 tries left.', 'created_at': '2026-12-01T01:40:15+00:00'}),
         ]),
       ),
@@ -109,7 +110,10 @@ void main() {
     expect(find.text('✓ Clocked'), findsOneWidget);
     expect(find.text('Dec 1, 2026, 9:41:07 AM'), findsOneWidget);
     expect(find.text('Lipa Derby · PH-1'), findsOneWidget);
-    expect(find.text('✗ Not clocked'), findsOneWidget);
+    expect(find.text('✗ Not clocked'), findsNWidgets(2));
+    expect(find.text('04:A2:B3:C4'), findsOneWidget);
+    expect(find.text('NFC TAG  '), findsOneWidget);
+    expect(find.text('Lipa Derby has not been released yet.'), findsOneWidget);
     expect(find.textContaining('does not match a sticker'), findsOneWidget);
   });
 }

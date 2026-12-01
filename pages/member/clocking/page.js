@@ -149,7 +149,9 @@ export async function render(view,identity,setPageCleanup) {
   if(pending.has(uid))return;pending.add(uid);nfcSay(`Sending tag ${formatNfcUid(uid)}…`);
   try{
    const {data,error}=await supabase.rpc('submit_member_nfc_clock',{p_tag:uid,p_race_id:nfcRace.value?Number(nfcRace.value):null});
-   if(error){const text=error.code==='PGRST202'?'NFC clocking is not set up yet. Ask your club to run nfc-tags.sql.':error.message;nfcSay(text,'error');if(sheet.open)sheetShow('error',{title:'Not clocked',text,detail:`Tag ${formatNfcUid(uid)}`});logNfc(`${formatNfcUid(uid)} · ${text}`,'error');if(radar.isOpen())radar.report({kind:'error',ring:formatNfcUid(uid),detail:text});else navigator.vibrate?.([80,60,80]);return;}
+   // Refused: an error from an older database, or { status: 'rejected', message } (nfc-log.sql).
+   const refused=error?(error.code==='PGRST202'?'NFC clocking is not set up yet. Ask your club to run nfc-tags.sql.':error.message):data?.status==='accepted'||data?.status==='duplicate'?'':(data?.message||'This tag could not be clocked.');
+   if(refused){const text=refused;nfcSay(text,'error');if(sheet.open)sheetShow('error',{title:'Not clocked',text,detail:`Tag ${formatNfcUid(uid)}`});logNfc(`${formatNfcUid(uid)} · ${text}`,'error');if(radar.isOpen())radar.report({kind:'error',ring:formatNfcUid(uid),detail:text});else navigator.vibrate?.([80,60,80]);return;}
    radar.report({kind:data.status==='accepted'?'success':'info',ring:data.pigeon_ring||formatNfcUid(uid),detail:data.message||'',time:data.received_at_utc||null});
    const time=data.received_at_utc?` Received ${formatDateSeconds(data.received_at_utc)}.`:'';
    nfcSay(`${data.message}${time}`,data.status==='accepted'?'success':'info');

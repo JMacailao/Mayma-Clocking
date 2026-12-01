@@ -79,14 +79,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
         child: SegmentedButton<bool>(
           segments: const [
             ButtonSegment(value: false, label: Text('Receipts'), icon: Icon(Icons.receipt_long_outlined)),
-            ButtonSegment(value: true, label: Text('Sticker log'), icon: Icon(Icons.qr_code_2)),
+            ButtonSegment(value: true, label: Text('Clock log'), icon: Icon(Icons.list_alt)),
           ],
           selected: {_stickers},
           onSelectionChanged: (v) => setState(() => _stickers = v.first),
         ),
       );
 
-  /// Every sticker code sent, clocked or not: code, time, result and reason.
+  /// Every sticker code sent and NFC tag tapped, clocked or not: code, time, result and reason.
   Widget _stickerLog() => FutureBuilder<List<Map<String, dynamic>>>(
         future: _log,
         builder: (context, snap) {
@@ -96,7 +96,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           } else if (snap.hasError) {
             children.add(Padding(padding: const EdgeInsets.all(18), child: Note(errorText(snap.error!), kind: NoteKind.bad)));
           } else if (snap.data!.isEmpty) {
-            children.add(const Padding(padding: EdgeInsets.all(18), child: Note('No sticker codes sent yet. Every code you send on Clocking → Sticker shows here, clocked or not.')));
+            children.add(const Padding(padding: EdgeInsets.all(18), child: Note('Nothing sent yet. Every sticker code you send and NFC tag you tap shows here, clocked or not.')));
           } else {
             children.add(const SizedBox(height: 8));
             for (final row in snap.data!) {
@@ -133,8 +133,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 }
 
-/// One sticker code sent: the code, the result, the time, race and ring, and why
-/// it was not clocked.
+/// One sticker code sent or NFC tag tapped: the code or tag ID, the result, the
+/// time, race and ring, and why it was not clocked.
 class StickerLogCard extends StatelessWidget {
   const StickerLogCard(this.row, {super.key});
   final Map<String, dynamic> row;
@@ -150,14 +150,18 @@ class StickerLogCard extends StatelessWidget {
     };
     final refused = status == 'rejected' || status == 'locked';
     final raceRing = [row['race_name'], row['pigeon_ring']].where((v) => v != null && '$v'.isNotEmpty).join(' · ');
+    final nfc = row['method'] == 'nfc';
+    final raw = '${row['code'] ?? ''}';
+    final code = nfc && RegExp(r'^[0-9A-F]+$').hasMatch(raw) ? formatNfcUid(raw) : raw;
     return Card(
       color: refused ? const Color(0xFFFFF7F7) : null,
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
+            Text(nfc ? 'NFC TAG  ' : 'STICKER  ', style: const TextStyle(color: AvColors.muted, fontSize: 11, fontWeight: FontWeight.w800)),
             Expanded(
-              child: Text('${row['code'] ?? ''}', style: const TextStyle(fontFamily: 'monospace', fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: 1)),
+              child: Text(code, style: const TextStyle(fontFamily: 'monospace', fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: 1)),
             ),
             Pill(text, kind: kind),
           ]),

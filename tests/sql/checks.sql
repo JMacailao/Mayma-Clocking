@@ -806,4 +806,33 @@ DO $$ DECLARE v_member_user uuid; v_club bigint; v_other uuid; v_admin uuid; n b
   PERFORM set_config('request.jwt.claim.sub', '', true);
 END $$;
 
+-- NFC taps are logged like sticker codes; a refused tap is answered, not an error.
+DO $$ DECLARE v_user uuid; v_entry bigint; v_race bigint; v_club bigint; r jsonb; BEGIN
+  SELECT e.id, e.race_id INTO v_entry, v_race FROM public.race_entries e WHERE e.barcode = '222';
+  SELECT club_id INTO v_club FROM public.races WHERE id = v_race;
+  SELECT p.id INTO v_user FROM public.app_profiles p JOIN public.members m ON m.id = p.member_id WHERE m.member_no = '161' AND m.club_id = v_club;
+  INSERT INTO public.nfc_tags (tag_uid, source) VALUES ('04A2B3C4', 'manual') ON CONFLICT DO NOTHING;
+  UPDATE public.race_entries SET nfc_tag = '04A2B3C4', nfc_expires_at = NULL WHERE id = v_entry;
+  DELETE FROM public.clock_events WHERE race_entry_id = v_entry;
+  UPDATE public.races SET status = 'open', release_at_utc = (now() AT TIME ZONE 'UTC') + interval '1 hour' WHERE id = v_race;
+  PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
+  r := public.submit_member_nfc_clock('04:a2:b3:c4');
+  ASSERT r->>'status' = 'rejected' AND r->>'message' LIKE '%not been released yet%' AND (r->>'race_id')::bigint = v_race, 'NFC: not released, answered: ' || r::text;
+  r := public.submit_member_nfc_clock('DEADBEEF');
+  ASSERT r->>'status' = 'rejected' AND r->>'message' LIKE '%not on any of your pigeons%', 'NFC: unknown tag, answered: ' || r::text;
+  r := public.submit_member_nfc_clock('12');
+  ASSERT r->>'status' = 'rejected', 'NFC: not a tag ID, answered: ' || r::text;
+  UPDATE public.races SET release_at_utc = (now() AT TIME ZONE 'UTC') - interval '1 hour' WHERE id = v_race;
+  r := public.submit_member_nfc_clock('04A2B3C4');
+  ASSERT r->>'status' = 'accepted' AND r->>'race' IS NOT NULL AND r->>'pigeon_ring' IS NOT NULL, 'NFC: clocked: ' || r::text;
+  ASSERT (public.submit_member_nfc_clock('04A2B3C4'))->>'status' = 'duplicate', 'NFC: second tap, the receipt';
+  ASSERT (SELECT count(*) FROM public.member_sticker_log WHERE user_id = v_user AND method = 'nfc') = 5, 'NFC: every tap logged';
+  ASSERT (SELECT count(*) FROM public.member_sticker_log WHERE user_id = v_user AND method = 'nfc' AND status = 'accepted' AND code = '04A2B3C4' AND race_id = v_race AND club_id = v_club AND pigeon_ring IS NOT NULL) = 1, 'NFC: the clocking with tag, race, ring and club';
+  ASSERT (SELECT count(*) FROM public.member_sticker_log WHERE user_id = v_user AND method = 'nfc' AND status = 'rejected' AND code = 'DEADBEEF') = 1, 'NFC: a refused tap with its tag ID';
+  ASSERT (SELECT count(*) FROM public.member_sticker_log WHERE user_id = v_user AND method = 'sticker') > 0, 'sticker rows keep method sticker';
+  DELETE FROM public.clock_events WHERE race_entry_id = v_entry;
+  UPDATE public.race_entries SET nfc_tag = NULL WHERE id = v_entry;
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+END $$;
+
 SELECT 'All database checks passed.' AS result;
