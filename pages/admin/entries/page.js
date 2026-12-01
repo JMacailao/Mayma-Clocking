@@ -26,7 +26,7 @@ export async function entriesPage(view,setPageCleanup=()=>{}) {
   try{const {data:club,error:clubError}=await supabase.from('clubs').select('rfid_entry_sticker').limit(1).maybeSingle();if(!clubError&&club?.rfid_entry_sticker==='optional')stickerRule='optional';}catch{/* club-settings.sql not run yet */}
   const RACE_KEY='avilonx.entries.race';let initialRaceId=null;
   try{const stored=Number(sessionStorage.getItem(RACE_KEY));if(races.some(race=>race.id===stored))initialRaceId=stored;}catch{/* storage unavailable */}
-  view.innerHTML=`<div class="entries-head"><h2>Race entries</h2><span class="entries-head-sep" aria-hidden="true"></span><label for="entry-race">Race schedule</label><select id="entry-race" name="race_id" form="entry-form" data-sheet-race required><option value="">Choose a race</option>${races.map((r,i)=>`<option value="${r.id}" ${r.id===initialRaceId||(!initialRaceId&&i===0)?'selected':''}>${escapeHTML(r.name)}</option>`).join('')}</select>${bondedBirds?`<label class="entries-bond-toggle"><input type="checkbox" data-race-bonding><span>Bonded birds only</span></label>`:''}</div>
+  view.innerHTML=`<div class="entries-head"><h2>Race entries</h2><span class="entries-head-sep" aria-hidden="true"></span><label for="entry-race">Race schedule</label><select id="entry-race" name="race_id" form="entry-form" data-sheet-race required><option value="">Choose a race</option>${races.map((r,i)=>`<option value="${r.id}" ${r.id===initialRaceId||(!initialRaceId&&i===0)?'selected':''}>${escapeHTML(r.name)}</option>`).join('')}</select><a class="entries-credits" data-entry-credits hidden href="${pageUrl('pages/admin/billing/index.html')}"></a>${bondedBirds?`<label class="entries-bond-toggle"><input type="checkbox" data-race-bonding><span>Bonded birds only</span></label>`:''}</div>
   <section class="entry-tabs entries-shell" data-entry-tabs data-tab="register"><div class="entry-tab-bar entries-tab-bar" role="tablist" aria-label="Ways to add entries"><button type="button" role="tab" data-entry-tab="rfid" aria-selected="true"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 9.5a4 4 0 0 1 0 5M11.5 7a8 8 0 0 1 0 10M15 4.5a12 12 0 0 1 0 15"/><circle cx="4.5" cy="12" r="1"/></svg><span>RFID entries</span></button><button type="button" role="tab" data-entry-tab="sticker" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3M8 9v6M10.5 9v6M13 9v6M16 9v6"/></svg><span>Sticker entries</span></button><button type="button" role="tab" data-entry-tab="sheet" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3h8l5 5v13H6z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg><span>Scan race sheet</span></button><button type="button" role="tab" data-entry-tab="excel" aria-selected="false"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3h8l5 5v13H6z"/><path d="M14 3v5h5M9.5 12l5 6M14.5 12l-5 6"/></svg><span>Import Excel</span></button></div>
   <div class="entry-tab-pane entries-pane" data-entry-pane="register" role="tabpanel"><form id="entry-form" class="entries-form" data-mode="rfid">
    <div class="entries-cards">
@@ -63,7 +63,7 @@ export async function entriesPage(view,setPageCleanup=()=>{}) {
     // The RFID tag expiry comes from the race (Race schedules); the database sets it.
     const submitButton=f.querySelector('button.primary');submitButton.disabled=true;const {data:savedEntry,error}=await supabase.from('race_entries').insert(entry).select().single();submitButton.disabled=false;if(error){message(error.code==='23505'&&birds?'This bird is already entered in this race.':error.code==='23505'&&nfcTag?'That NFC tag or barcode is already used in this race.':error.code==='PGRST204'?'Run nfc-tags.sql in the Supabase SQL Editor to enable NFC tags.':dbError(error),'error');return;}
     // Stay on this race (and member) so the next pigeon can be added straight away.
-    entries.unshift(savedEntry||{...entry,id:`new-${Date.now()}`});view.querySelector('#entry-race').dispatchEvent(new Event('change'));
+    showCredits();    entries.unshift(savedEntry||{...entry,id:`new-${Date.now()}`});view.querySelector('#entry-race').dispatchEvent(new Event('change'));
     f.pigeon_ring.value='';f.nfc_tag.value='';f.barcode.value='';f.querySelectorAll('[name=remarks]').forEach(box=>{box.checked=false;});
     if(f.pigeon_id){tappedBirdId=null;view.querySelector('#entry-race').dispatchEvent(new Event('change'));}else f.pigeon_ring.focus();
     message(`Pigeon ${ringLabel(entry.pigeon_ring,entry.remarks)} registered for ${r.name}.`,'success');};
@@ -175,6 +175,17 @@ export async function entriesPage(view,setPageCleanup=()=>{}) {
     message(want?`${race.name}: bonded birds only.`:`${race.name}: any pigeon can be entered by ring number with its sticker or NFC tag.`,'success');
   };
   view.querySelector('#entry-race').addEventListener('change',applyBonding);applyBonding();
+  // Prepaid credits (credits.sql): the balance, kept up to date after each save.
+  async function showCredits(){
+    const chip=view.querySelector('[data-entry-credits]');if(!chip)return;
+    try{const {data,error:creditError}=await supabase.rpc('club_credit_status');if(creditError||!data){chip.hidden=true;return;}
+      const balance=Number(data.balance),price=Number(data.bird_price);
+      chip.hidden=false;chip.className=`entries-credits${price>0&&balance<price?' is-empty':data.low?' is-low':''}`;
+      chip.textContent=`${balance.toLocaleString('en-PH',{maximumFractionDigits:2})} credits${price>0?` · ${Math.floor(balance/price).toLocaleString('en-PH')} birds`:''}`;
+      chip.title=price>0&&balance<price?'Not enough credits to enter a bird. Buy credits on Billing.':`Each bird uses ${price} credits. Buy credits on Billing.`;
+    }catch{chip.hidden=true;}
+  }
+  showCredits();
   // The race's RFID tag expiry (set on Race schedules).
   const expiryBox=view.querySelector('[data-race-expiry]');
   const showRaceExpiry=()=>{const race=races.find(item=>item.id===Number(view.querySelector('#entry-race').value));if(!expiryBox)return;const days=race?.nfc_expiry_days;expiryBox.textContent=days?`${days} day${days===1?'':'s'} after release`:'No expiry';expiryBox.title='Set for the whole race on Race schedules';};

@@ -504,26 +504,31 @@ DO $$ DECLARE v_failed boolean := false; BEGIN
   ASSERT v_failed, 'lap must be 1 to 99';
 END $$;
 
--- Billing: birds encoded are counted (practice free, delete keeps the count),
--- bills by start/end date without overlap, invoices, warnings, closing a club.
-DO $$ DECLARE v_super uuid; v_admin uuid; v_member uuid; v_club bigint; v_race bigint; v_practice bigint; v_entry bigint; v_n bigint; v_bill public.club_bills; v_failed boolean; v_status jsonb; v_today date := (now() AT TIME ZONE 'Asia/Manila')::date; BEGIN
+-- Credits (credits.sql): every club starts with 500; each bird entered uses the
+-- club's price in credits (practice free, edits free, deleting gives nothing back);
+-- without enough credits an entry is refused; the club buys credits and the
+-- Super Admin approves or declines; warnings and closing a club as before.
+DO $$ DECLARE v_super uuid; v_admin uuid; v_member uuid; v_club bigint; v_race bigint; v_practice bigint; v_entry bigint; v_balance numeric; v_failed boolean; v_status jsonb; v_req public.credit_purchases; v_new_club bigint; BEGIN
   SELECT id INTO v_club FROM public.clubs ORDER BY id LIMIT 1;
+  ASSERT (SELECT count(*) FROM public.credit_ledger WHERE club_id = v_club AND kind = 'starter' AND change = 500) = 1, 'every club got its 500 starting credits once';
+  INSERT INTO public.clubs (name) VALUES ('Brand new club') RETURNING id INTO v_new_club;
+  ASSERT (SELECT credit_balance FROM public.clubs WHERE id = v_new_club) = 500, 'a new club starts with 500 credits';
   INSERT INTO public.races (name, release_location, release_latitude, release_longitude, club_id) VALUES ('Bill race', 'Point', 13, 121, v_club) RETURNING id INTO v_race;
   INSERT INTO public.races (name, release_location, release_latitude, release_longitude, club_id, is_practice) VALUES ('Practice', 'Point', 13, 121, v_club, true) RETURNING id INTO v_practice;
-  INSERT INTO public.barcode_stickers (barcode_number, source) VALUES ('9871', 'manual'), ('9872', 'manual');
+  INSERT INTO public.barcode_stickers (barcode_number, source) VALUES ('9871', 'manual'), ('9872', 'manual'), ('9874', 'manual');
   INSERT INTO public.pigeons (club_id, member_id, ring_number, bird_name, color, loft_name, photo_path, bond_type)
-    SELECT v_club, m.id, 'PH-B1', 'Bill', 'Blue', 'Loft', 'x/y.jpg', 'ring' FROM public.members m WHERE m.member_no = '161';
-  SELECT count(*) INTO v_n FROM public.billing_counts WHERE club_id = v_club;
+    SELECT v_club, m.id, ring, 'Bill', 'Blue', 'Loft', 'x/y.jpg', 'ring' FROM public.members m, unnest(ARRAY['PH-B1', 'PH-B2']) AS ring WHERE m.member_no = '161';
+  SELECT credit_balance INTO v_balance FROM public.clubs WHERE id = v_club;
   INSERT INTO public.race_entries (race_id, member_id, pigeon_id, distance_m, barcode)
     SELECT v_race, p.member_id, p.id, 1000, '9871' FROM public.pigeons p WHERE p.ring_number = 'PH-B1' RETURNING id INTO v_entry;
   INSERT INTO public.race_entries (race_id, member_id, pigeon_id, distance_m, barcode)
     SELECT v_practice, p.member_id, p.id, 1000, '9872' FROM public.pigeons p WHERE p.ring_number = 'PH-B1';
-  ASSERT (SELECT count(*) FROM public.billing_counts WHERE club_id = v_club) = v_n + 1, 'an entry is counted once; practice is free';
-  ASSERT (SELECT price = 5 AND race_name = 'Bill race' AND member_no = '161' FROM public.billing_counts WHERE race_entry_id = v_entry), 'counted at the club price, with its details';
+  ASSERT (SELECT credit_balance FROM public.clubs WHERE id = v_club) = v_balance - 5, 'a bird uses 5 credits; practice is free';
+  ASSERT (SELECT change = -5 AND race_name = 'Bill race' AND member_no = '161' AND pigeon_ring = 'PH-B1' FROM public.credit_ledger WHERE race_entry_id = v_entry AND kind = 'entry'), 'the history shows the bird';
   UPDATE public.race_entries SET distance_m = 1200 WHERE id = v_entry;
-  ASSERT (SELECT count(*) FROM public.billing_counts WHERE club_id = v_club) = v_n + 1, 'editing is free';
+  ASSERT (SELECT credit_balance FROM public.clubs WHERE id = v_club) = v_balance - 5, 'editing is free';
   DELETE FROM public.race_entries WHERE id = v_entry;
-  ASSERT (SELECT deleted_at IS NOT NULL FROM public.billing_counts WHERE race_entry_id = v_entry), 'deleting keeps the count (non-refundable)';
+  ASSERT (SELECT credit_balance FROM public.clubs WHERE id = v_club) = v_balance - 5, 'deleting gives no credits back (non-refundable)';
 
   INSERT INTO auth.users (email) VALUES ('bill-super@users.mayma.invalid') RETURNING id INTO v_super;
   INSERT INTO public.app_profiles (id, role, username, is_active) VALUES (v_super, 'superadmin', 'billsuper', true);
@@ -536,37 +541,76 @@ DO $$ DECLARE v_super uuid; v_admin uuid; v_member uuid; v_club bigint; v_race b
   END IF;
   UPDATE public.app_profiles SET is_active = true WHERE id = v_member;
 
-  -- The club admin sees their own club only and cannot make bills.
-  PERFORM set_config('request.jwt.claim.sub', v_admin::text, true);
-  ASSERT (public.club_billing_status()->>'unbilled')::int = v_n + 1, 'club admin: birds not billed yet';
-  v_failed := false; BEGIN PERFORM public.superadmin_create_bill(v_club, v_today, v_today); EXCEPTION WHEN insufficient_privilege THEN v_failed := true; END;
-  ASSERT v_failed, 'club admin cannot make a bill';
-  v_failed := false; BEGIN PERFORM public.billing_bills(v_club + 999); EXCEPTION WHEN insufficient_privilege THEN v_failed := true; END;
-  ASSERT v_failed, 'club admin cannot see another club';
-  PERFORM set_config('request.jwt.claim.sub', v_member::text, true);
-  v_failed := false; BEGIN PERFORM public.club_billing_status(); EXCEPTION WHEN insufficient_privilege THEN v_failed := true; END;
-  ASSERT v_failed, 'members do not see billing';
+  -- Not enough credits: the entry is refused.
+  UPDATE public.clubs SET credit_balance = 3 WHERE id = v_club;
+  v_failed := false;
+  BEGIN
+    INSERT INTO public.race_entries (race_id, member_id, pigeon_id, distance_m, barcode)
+      SELECT v_race, p.member_id, p.id, 1000, '9874' FROM public.pigeons p WHERE p.ring_number = 'PH-B2';
+  EXCEPTION WHEN OTHERS THEN v_failed := SQLERRM LIKE 'Not enough credits%';
+  END;
+  ASSERT v_failed, 'not enough credits: the entry is refused';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.race_entries e JOIN public.pigeons p ON p.id = e.pigeon_id WHERE p.ring_number = 'PH-B2'), 'the refused entry is not saved';
 
-  -- The Super Admin bills a start date to end date; overlapping dates are refused.
+  -- The club admin asks for credits; they cannot approve; members see nothing.
+  PERFORM set_config('request.jwt.claim.sub', v_admin::text, true);
+  v_status := public.club_credit_status();
+  ASSERT (v_status->>'balance')::numeric = 3 AND (v_status->>'birds_left')::int = 0 AND (v_status->>'low')::boolean, 'club admin: balance, birds left, low';
+  v_failed := false; BEGIN PERFORM public.club_request_credits(50, 'GCash', 'REF1'); EXCEPTION WHEN invalid_parameter_value THEN v_failed := true; END;
+  ASSERT v_failed, 'at least 100 credits';
+  v_failed := false; BEGIN PERFORM public.club_request_credits(5000, 'GCash', ''); EXCEPTION WHEN invalid_parameter_value THEN v_failed := SQLERRM LIKE '%reference%'; END;
+  ASSERT v_failed, 'GCash needs the reference or a receipt photo';
+  v_req := public.club_request_credits(5000, 'GCash', 'GC-5000', 'For the derby');
+  ASSERT v_req.status = 'pending' AND v_req.amount = 5000 AND v_req.receipt_no IS NULL, 'request waits for approval';
+  ASSERT (SELECT credit_balance FROM public.clubs WHERE id = v_club) = 3, 'waiting credits cannot be used';
+  v_failed := false; BEGIN PERFORM public.superadmin_approve_credits(v_req.id); EXCEPTION WHEN insufficient_privilege THEN v_failed := true; END;
+  ASSERT v_failed, 'the club admin cannot approve';
+  v_failed := false; BEGIN PERFORM public.superadmin_adjust_credits(v_club, 1000, 'free'); EXCEPTION WHEN insufficient_privilege THEN v_failed := true; END;
+  ASSERT v_failed, 'the club admin cannot add credits';
+  SET LOCAL ROLE authenticated;
+  v_failed := false; BEGIN UPDATE public.clubs SET credit_balance = 99999 WHERE id = v_club; EXCEPTION WHEN OTHERS THEN v_failed := true; END;
+  RESET ROLE;
+  ASSERT (SELECT credit_balance FROM public.clubs WHERE id = v_club) = 3, 'the club admin cannot change the balance directly';
+  PERFORM set_config('request.jwt.claim.sub', v_member::text, true);
+  v_failed := false; BEGIN PERFORM public.club_credit_status(); EXCEPTION WHEN insufficient_privilege THEN v_failed := true; END;
+  ASSERT v_failed, 'members do not see credits';
+
+  -- The Super Admin approves (credits added, receipt number) or declines.
   PERFORM set_config('request.jwt.claim.sub', v_super::text, true);
-  ASSERT (SELECT birds = v_n + 1 AND deleted = 1 AND amount = (v_n + 1) * 5 FROM public.superadmin_billing_summary(v_today - 1, v_today) WHERE club_id = v_club), 'summary for the dates';
-  v_bill := public.superadmin_create_bill(v_club, v_today - 1, v_today);
-  ASSERT v_bill.birds = v_n + 1 AND v_bill.amount = (v_n + 1) * 5 AND v_bill.settled_at IS NULL, 'bill for the dates: ' || v_bill.birds;
-  v_failed := false; BEGIN PERFORM public.superadmin_create_bill(v_club, v_today, v_today); EXCEPTION WHEN invalid_parameter_value THEN v_failed := SQLERRM LIKE '%overlap%'; END;
-  ASSERT v_failed, 'overlapping dates are refused';
-  v_failed := false; BEGIN PERFORM public.superadmin_create_bill(v_club, v_today + 1, v_today + 1); EXCEPTION WHEN invalid_parameter_value THEN v_failed := true; END;
-  ASSERT v_failed, 'no bill for future dates';
-  v_bill := public.superadmin_settle_bill(v_bill.id, v_today, 'GCash', 'REF123', '');
-  ASSERT v_bill.invoice_no ~ ('^AVX-' || to_char(v_today, 'YYYY') || '-\d{4}$') AND v_bill.settled_at IS NOT NULL, 'settled with an invoice number: ' || v_bill.invoice_no;
-  v_failed := false; BEGIN PERFORM public.superadmin_delete_bill(v_bill.id); EXCEPTION WHEN invalid_parameter_value THEN v_failed := true; END;
-  ASSERT v_failed, 'a settled bill cannot be removed';
+  ASSERT (SELECT pending = 1 AND pending_credits = 5000 AND balance = 3 FROM public.superadmin_credit_overview() WHERE club_id = v_club), 'overview: balance and waiting';
+  v_req := public.superadmin_approve_credits(v_req.id, 'Checked GCash');
+  ASSERT v_req.status = 'approved' AND v_req.receipt_no ~ '^AVX-\d{4}-\d{4}$', 'approved with a receipt number: ' || coalesce(v_req.receipt_no, '');
+  ASSERT (SELECT credit_balance FROM public.clubs WHERE id = v_club) = 5003, 'approved credits are added';
+  ASSERT (SELECT count(*) FROM public.credit_ledger WHERE purchase_id = v_req.id AND kind = 'purchase' AND change = 5000) = 1, 'the purchase is in the history';
+  v_failed := false; BEGIN PERFORM public.superadmin_approve_credits(v_req.id); EXCEPTION WHEN invalid_parameter_value THEN v_failed := true; END;
+  ASSERT v_failed, 'a request is approved once';
+  PERFORM set_config('request.jwt.claim.sub', v_admin::text, true);
+  v_req := public.club_request_credits(1000, 'Cash', '');
+  PERFORM set_config('request.jwt.claim.sub', v_super::text, true);
+  v_failed := false; BEGIN PERFORM public.superadmin_decline_credits(v_req.id, ''); EXCEPTION WHEN invalid_parameter_value THEN v_failed := true; END;
+  ASSERT v_failed, 'declining needs a reason';
+  v_req := public.superadmin_decline_credits(v_req.id, 'No payment received');
+  ASSERT v_req.status = 'declined' AND (SELECT credit_balance FROM public.clubs WHERE id = v_club) = 5003, 'declined: no credits';
+  ASSERT public.superadmin_adjust_credits(v_club, -3, 'Correction') = 5000, 'the Super Admin removes credits with a reason';
+  v_failed := false; BEGIN PERFORM public.superadmin_adjust_credits(v_club, -99999, 'Too much'); EXCEPTION WHEN OTHERS THEN v_failed := SQLERRM LIKE 'Not enough credits%'; END;
+  ASSERT v_failed, 'the balance never goes below 0';
+  -- With credits again, the bird can be entered.
+  INSERT INTO public.race_entries (race_id, member_id, pigeon_id, distance_m, barcode)
+    SELECT v_race, p.member_id, p.id, 1000, '9874' FROM public.pigeons p WHERE p.ring_number = 'PH-B2';
+  ASSERT (SELECT credit_balance FROM public.clubs WHERE id = v_club) = 4995, 'with credits the entry is saved and uses 5';
+  -- The club admin sees their club's history only.
+  PERFORM set_config('request.jwt.claim.sub', v_admin::text, true);
+  SET LOCAL ROLE authenticated;
+  ASSERT (SELECT count(*) FROM public.credit_ledger WHERE club_id <> v_club) = 0 AND (SELECT count(*) FROM public.credit_ledger) > 0, 'club admin reads only their club''s credit history';
+  ASSERT (SELECT count(*) FROM public.credit_purchases) = 2, 'club admin reads their requests';
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claim.sub', v_super::text, true);
 
   -- Warnings pop up for the club admin until closed.
-  PERFORM public.superadmin_send_warning(v_club, 'Please pay the bill.', v_bill.id);
+  PERFORM public.superadmin_send_warning(v_club, 'Please buy credits.', NULL);
   PERFORM set_config('request.jwt.claim.sub', v_admin::text, true);
   v_status := public.club_account_status();
   ASSERT jsonb_array_length(v_status->'warnings') = 1 AND NOT (v_status->>'is_closed')::boolean, 'club admin sees the warning';
-  ASSERT (public.club_billing_status()->>'unpaid_bills')::int = 0, 'the bill shows settled';
   PERFORM public.club_dismiss_warning((v_status->'warnings'->0->>'id')::bigint);
   ASSERT jsonb_array_length(public.club_account_status()->'warnings') = 0, 'a closed warning does not pop up again';
 
@@ -585,7 +629,7 @@ DO $$ DECLARE v_super uuid; v_admin uuid; v_member uuid; v_club bigint; v_race b
   PERFORM set_config('request.jwt.claim.sub', '', true);
 END $$;
 
--- Deleting a race: one with pigeons only 6 months after its race day (entries and clockings go too; billing stays).
+-- Deleting a race: one with pigeons only 6 months after its race day (entries and clockings go too; credits used stay).
 DO $$ DECLARE v_admin uuid; v_club bigint; v_race bigint; v_entry bigint; v_failed boolean; r jsonb; BEGIN
   SELECT id INTO v_club FROM public.clubs ORDER BY id LIMIT 1;
   SELECT id INTO v_admin FROM public.app_profiles WHERE username = 'billadmin';
@@ -602,7 +646,7 @@ DO $$ DECLARE v_admin uuid; v_club bigint; v_race bigint; v_entry bigint; v_fail
   r := public.admin_delete_race(v_race);
   ASSERT (r->>'entries')::int = 1 AND (r->>'clocks')::int = 1, 'deleted with its entry and clocking: ' || r::text;
   ASSERT NOT EXISTS (SELECT 1 FROM public.races WHERE id = v_race) AND NOT EXISTS (SELECT 1 FROM public.race_entries WHERE id = v_entry), 'race and entries gone';
-  ASSERT (SELECT deleted_at IS NOT NULL FROM public.billing_counts WHERE race_entry_id = v_entry), 'billing count stays';
+  ASSERT EXISTS (SELECT 1 FROM public.credit_ledger WHERE race_entry_id = v_entry AND kind = 'entry'), 'the credits used stay in the history';
   INSERT INTO public.races (name, release_location, release_latitude, release_longitude, club_id) VALUES ('Empty race', 'Point', 13, 121, v_club) RETURNING id INTO v_race;
   ASSERT (public.admin_delete_race(v_race)->>'entries')::int = 0, 'an empty race is deleted';
   PERFORM set_config('request.jwt.claim.sub', '', true);

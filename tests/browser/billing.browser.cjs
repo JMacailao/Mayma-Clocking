@@ -1,62 +1,90 @@
-// Billing: Super Admin (clubs for a start/end date, bill, settle, warning,
-// close), club admin (settled or not, bills, print), the warning pop-up and
-// the closed-club lock screen.
+// Billing with prepaid credits: the club admin buys credits (the Super Admin
+// approves), sees the balance and every change; the Super Admin approves or
+// declines requests, adds or removes credits, sets the price, warns and closes
+// a club. Also the warning pop-up and the closed-club lock screen.
 module.exports = async (page, { open, app, check, BASE, sample, toast }) => {
   const rpcs = name => page.evaluate(n => window.FAKE.ops.filter(o => o[0] === 'rpc' && o[1] === n).map(o => o[2]), name);
   // Printing happens in a hidden frame on the page; a new tab (window.open) must not be used.
   await page.addInitScript(() => { window.__opened = 0; window.open = () => { window.__opened++; return null; }; });
   const lastPrinted = () => page.waitForFunction(() => document.querySelector('iframe[data-print-frame]')?.contentDocument?.body?.innerHTML.length > 50, null, { timeout: 5000 }).catch(() => {})
     .then(() => page.evaluate(() => document.querySelector('iframe[data-print-frame]')?.contentDocument?.documentElement.outerHTML || ''));
-  const summary = `F.rpc.superadmin_billing_summary=[{club_id:1,club_name:'JMB Club',bird_price:5,birds:700,deleted:3,amount:3500,unbilled:120,unbilled_amount:600,unpaid_bills:1,unpaid_amount:2100,is_closed:false,closed_reason:null,open_warnings:1},{club_id:2,club_name:'Lipa Flyers',bird_price:5,birds:50,deleted:0,amount:250,unbilled:0,unbilled_amount:0,unpaid_bills:0,unpaid_amount:0,is_closed:true,closed_reason:'Unpaid',open_warnings:0}];
-    F.rpc.billing_bills=[{id:11,club_id:1,start_date:'2026-11-01',end_date:'2026-11-15',birds:420,amount:2100,created_at:'2026-11-16T01:00:00Z',settled_at:null},{id:10,club_id:1,start_date:'2026-10-01',end_date:'2026-10-31',birds:600,amount:3000,created_at:'2026-11-01T01:00:00Z',settled_at:'2026-11-02T01:00:00Z',paid_on:'2026-11-02',pay_method:'GCash',pay_reference:'REF9',invoice_no:'AVX-2026-0001'}];
-    F.rpc.superadmin_billing_warnings=[{id:1,message:'Please pay',created_at:'2026-11-20T01:00:00Z',seen_at:null}];F.rpc.superadmin_billing_log=[];
-    F.rpc.superadmin_create_bill=a=>({id:12,start_date:a.p_start,end_date:a.p_end,birds:120,amount:600});F.rpc.superadmin_settle_bill=a=>({id:a.p_bill_id,invoice_no:'AVX-2026-0002'});
-    F.rpc.superadmin_send_warning=null;F.rpc.superadmin_set_club_closed=null;F.rpc.superadmin_set_bird_price=null;
-    F.rpc.billing_entries=[{id:1,encoded_at:'2026-11-03T01:00:00Z',race_name:'Derby',member_no:'161',member_name:'Ana',pigeon_ring:'PH-1',price:5,deleted:false,bill_id:11},{id:2,encoded_at:'2026-11-04T01:00:00Z',race_name:'Derby',member_no:'161',member_name:'Ana',pigeon_ring:'PH-2',price:5,deleted:true,bill_id:11}];`;
-  await open('/repo/pages/superadmin/billing/page.js', summary);
-  const rowsText = await page.locator('.billing-table tbody').innerText();
-  check(/JMB Club/.test(rowsText) && /700/.test(rowsText) && /3 deleted, billed/.test(rowsText) && /Not settled · ₱2,100\.00/.test(rowsText) && /Closed/.test(rowsText), `clubs with birds, amount, status (${rowsText.replace(/\s+/g, ' ').slice(0, 200)})`);
-  check(/750 birds · ₱3,750\.00 · not settled ₱2,100\.00/.test(await page.locator('[data-bill-totals]').innerText()), 'totals');
-  const firstCall = (await rpcs('superadmin_billing_summary'))[0];
-  check(/^\d{4}-\d{2}-01$/.test(firstCall.p_start) && firstCall.p_end >= firstCall.p_start, `this month by default ${JSON.stringify(firstCall)}`);
-  await page.click('[data-bill-quick="last"]'); await page.waitForTimeout(200);
-  const last = (await rpcs('superadmin_billing_summary')).at(-1);
-  check(last.p_start < firstCall.p_start && last.p_end < firstCall.p_start, `Last month ${JSON.stringify(last)}`);
-  await page.check('[data-only-unsettled]');
-  check(await page.locator('.billing-table tbody tr').count() === 1, 'Not settled only');
-  // One club.
+  const now = Date.now(), iso = ms => new Date(ms).toISOString();
+  const data = `F.tables.credit_purchases=[
+      {id:21,club_id:1,credits:5000,amount:5000,pay_method:'GCash',pay_reference:'GC-5000',status:'pending',requested_at:'${iso(now - 3600e3)}',receipt_path:'1/111.jpg'},
+      {id:20,club_id:1,credits:1000,amount:1000,pay_method:'Bank transfer',pay_reference:'BDO-1',status:'approved',receipt_no:'AVX-2026-0007',requested_at:'${iso(now - 86400e3)}',decided_at:'${iso(now - 80000e3)}'},
+      {id:19,club_id:1,credits:2000,amount:2000,pay_method:'Cash',status:'declined',decision_note:'No payment received',requested_at:'${iso(now - 2 * 86400e3)}'}];
+    F.tables.credit_ledger=[
+      {id:3,club_id:1,change:-5,balance_after:1495,kind:'entry',race_name:'Derby',member_no:'161',member_name:'Ana',pigeon_ring:'PH-1',created_at:'${iso(now - 600e3)}'},
+      {id:2,club_id:1,change:1000,balance_after:1500,kind:'purchase',note:'AVX-2026-0007',created_at:'${iso(now - 80000e3)}'},
+      {id:1,club_id:1,change:500,balance_after:500,kind:'starter',note:'Free starting credits',created_at:'${iso(now - 90000e3)}'}];
+    F.rpc.superadmin_credit_overview=[{club_id:1,club_name:'JMB Club',balance:1495,bird_price:5,pending:1,pending_credits:5000,used_this_month:5,bought_this_month:1000,is_closed:false,closed_reason:null,open_warnings:1},
+      {club_id:2,club_name:'Lipa Flyers',balance:3,bird_price:5,pending:0,pending_credits:0,used_this_month:497,bought_this_month:0,is_closed:true,closed_reason:'x',open_warnings:0}];
+    F.rpc.superadmin_approve_credits=a=>({id:a.p_id,status:'approved',receipt_no:'AVX-2026-0008'});F.rpc.superadmin_decline_credits=a=>({id:a.p_id,status:'declined'});
+    F.rpc.superadmin_adjust_credits=1995;F.rpc.superadmin_billing_warnings=[];F.rpc.billing_bills=[];
+    F.rpc.superadmin_send_warning=null;F.rpc.superadmin_set_club_closed=null;F.rpc.superadmin_set_bird_price=null;`;
+
+  // Super Admin: requests waiting, clubs, approve / decline.
+  await open('/repo/pages/superadmin/billing/page.js', sample + data);
+  const waiting = await page.locator('[data-requests]').innerText();
+  check(/JMB Club/.test(waiting) && /5,000 credits/.test(waiting) && /₱5,000\.00/.test(waiting) && /GC-5000/.test(waiting) && (await page.locator('[data-requests] [data-approve]').count()) === 1, `requests waiting: club, credits, amount, reference (${waiting.replace(/\s+/g, ' ')})`);
+  const clubsText = (await page.locator('.billing-table tbody').innerText()).replace(/\s+/g, ' ');
+  check(/JMB Club 1,495/.test(clubsText) && /1 waiting/.test(clubsText) && /Lipa Flyers 3/.test(clubsText) && /No credits/.test(clubsText) && /Closed/.test(clubsText), `clubs: balance and status (${clubsText})`);
+  await page.click('[data-view-receipt="21"]'); await page.waitForTimeout(300);
+  check(await page.locator('dialog.credit-receipt-dialog img').count() === 1 && await page.evaluate(() => window.__opened) === 0, 'the receipt photo opens in a pop-up, not a new tab');
+  await page.click('dialog.credit-receipt-dialog button'); await page.waitForTimeout(100);
+  page.once('dialog', d => d.accept());
+  await page.click('[data-approve="21"]'); await page.waitForTimeout(400);
+  check((await rpcs('superadmin_approve_credits'))[0]?.p_id === 21 && /AVX-2026-0008/.test(await toast()), 'Approve: credits added, receipt number shown');
+  await page.evaluate(() => { window.FAKE.tables.credit_purchases[0].status = 'pending'; });
+  // One club: add credits, price, warning, close.
   await page.click('[data-open-club="1"]'); await page.waitForTimeout(300);
-  check(await page.inputValue('[data-new-start]') === '2026-11-16', 'the next bill starts after the last one');
-  await page.fill('[data-new-end]', '2026-11-20'); await page.click('[data-create-bill]'); await page.waitForTimeout(300);
-  check(JSON.stringify((await rpcs('superadmin_create_bill'))[0]) === JSON.stringify({ p_club_id: 1, p_start: '2026-11-16', p_end: '2026-11-20' }), 'bill for the chosen dates');
-  await page.click('[data-settle="11"]'); await page.fill('[data-settle-form="11"] [name=reference]', 'GC123'); await page.click('[data-settle-form="11"] [type=submit]'); await page.waitForTimeout(300);
-  const settle = (await rpcs('superadmin_settle_bill'))[0];
-  check(settle?.p_bill_id === 11 && settle.p_method === 'GCash' && settle.p_reference === 'GC123', `settle ${JSON.stringify(settle)}`);
-  check(/AVX-2026-0002/.test(await toast()), 'invoice number shown');
-  check(/Unpaid AvilonX bill: Nov 1, 2026 – Nov 15, 2026 \(₱2,100\.00\)/.test(await page.inputValue('[data-warning-text]')), 'warning written from the unpaid bill');
-  await page.click('[data-send-warning]'); await page.waitForTimeout(200);
-  check((await rpcs('superadmin_send_warning'))[0]?.p_bill_id === 11, 'warning sent');
+  check(/Credits left: 1,495/.test(await page.locator('[data-club-panel]').innerText()), 'club: credits left');
+  await page.fill('[data-adjust]', '500'); await page.fill('[data-adjust-reason]', 'Derby bonus');
+  page.once('dialog', d => d.accept());
+  await page.click('[data-save-adjust]'); await page.waitForTimeout(300);
+  check(JSON.stringify((await rpcs('superadmin_adjust_credits'))[0]) === JSON.stringify({ p_club_id: 1, p_change: 500, p_reason: 'Derby bonus' }), 'add credits with a reason');
+  await page.fill('[data-price]', '6'); await page.click('[data-save-price]'); await page.waitForTimeout(200);
+  check((await rpcs('superadmin_set_bird_price'))[0]?.p_price === 6, 'price per bird saved');
+  await page.fill('[data-warning-text]', 'Buy credits please'); await page.click('[data-send-warning]'); await page.waitForTimeout(200);
+  check((await rpcs('superadmin_send_warning'))[0]?.p_message === 'Buy credits please', 'warning sent');
+  await page.fill('[data-close-reason]', 'No credits');
   page.once('dialog', d => d.accept());
   await page.click('[data-close-account]'); await page.waitForTimeout(200);
-  const closed = (await rpcs('superadmin_set_club_closed'))[0];
-  check(closed?.p_closed === true && /Unpaid bill/.test(closed.p_reason), `close account ${JSON.stringify(closed)}`);
-  page.once('dialog', d => d.accept());
-  await page.click('[data-print="10"]'); await page.waitForTimeout(400);
+  check((await rpcs('superadmin_set_club_closed'))[0]?.p_closed === true, 'close account');
+  await page.click('[data-print-receipt="20"]'); await page.waitForTimeout(400);
   const printed = await lastPrinted();
-  check(await page.evaluate(() => window.__opened) === 0, 'printing opens no new tab');
-  check(/INVOICE/.test(printed) && /AVX-2026-0001/.test(printed) && /PAID/.test(printed) && /Oct 1, 2026 – Oct 31, 2026/.test(printed) && /Birds encoded \(0\)/.test(printed), 'settled bill prints the invoice (with its bird list)');
-  page.once('dialog', d => d.dismiss());
-  await page.click('[data-print="11"]'); await page.waitForTimeout(300);
-  { const again = await lastPrinted(); check(/BILLING STATEMENT/.test(again) && /NOT SETTLED/.test(again), 'unsettled bill prints a statement'); }
+  check(/OFFICIAL RECEIPT/.test(printed) && /AVX-2026-0007/.test(printed) && /1,000/.test(printed) && /PAID/.test(printed) && await page.evaluate(() => window.__opened) === 0, 'approved request prints its receipt (no new tab)');
+  await page.click('[data-close-club]');
+  page.once('dialog', d => d.accept('Wrong reference'));
+  await page.click('[data-decline="21"]'); await page.waitForTimeout(300);
+  check(JSON.stringify((await rpcs('superadmin_decline_credits'))[0]) === JSON.stringify({ p_id: 21, p_reason: 'Wrong reference' }), 'Decline with a reason');
 
-  // Club admin.
-  await open('/repo/pages/admin/billing/page.js', summary + `F.rpc.club_billing_status={club_id:1,club_name:'JMB Club',bird_price:5,unpaid_bills:1,unpaid_amount:2100,unbilled:120,unbilled_amount:600};`);
-  check(/Not settled/.test(await page.locator('[data-billing-status]').innerText()) && /₱2,100\.00/.test(await page.locator('[data-billing-status]').innerText()), 'club admin: not settled');
-  const bills = await page.locator('.billing-bills').innerText();
-  check(/Nov 1, 2026 – Nov 15, 2026/.test(bills) && /Settled/.test(bills) && /AVX-2026-0001/.test(bills) && !(await page.locator('[data-settle]').count()), 'club admin: bills, read only');
-  check(/2 birds · ₱10\.00/.test(await page.locator('[data-birds-count]').innerText()) && /Deleted · billed/.test(await page.locator('[data-birds-list]').innerText()), 'club admin: birds encoded for the dates');
-  await open('/repo/pages/admin/billing/page.js', summary + `F.rpc.club_billing_status={club_id:1,club_name:'JMB Club',bird_price:5,unpaid_bills:0,unpaid_amount:0,unbilled:0,unbilled_amount:0};`);
-  check(/All settled/.test(await page.locator('[data-billing-status]').innerText()), 'club admin: all settled');
+  // Club admin: balance, buy credits, requests, history.
+  const club = sample + data + `F.rpc.club_credit_status={club_id:1,club_name:'JMB Club',balance:1495,bird_price:5,birds_left:299,low:false,pending:1,pending_credits:5000};F.rpc.club_request_credits=a=>({id:22,status:'pending',credits:a.p_credits});F.rpc.club_cancel_credit_request=null;`;
+  await open('/repo/pages/admin/billing/page.js', club);
+  const balance = (await page.locator('[data-credit-balance]').innerText()).replace(/\s+/g, ' ');
+  check(/1,495/.test(balance) && /about 299 birds/.test(balance) && /5,000 credits waiting for approval/.test(balance), `balance, birds left, waiting (${balance})`);
+  const reqs = await page.locator('.credit-requests').innerText();
+  check(/Waiting for approval/.test(reqs) && /Approved/.test(reqs) && /AVX-2026-0007/.test(reqs) && /No payment received/.test(reqs) && (await page.locator('[data-cancel-request]').count()) === 1, 'requests with their status, receipt number and decline reason');
+  await page.click('[data-credit-quick="5000"]');
+  check(/Pay ₱5,000\.00 · about 1,000 birds/.test(await page.locator('[data-credit-pay]').innerText()), 'quick 5,000: pay ₱5,000 for about 1,000 birds');
+  await page.click('[data-credit-buy] [type=submit]'); await page.waitForTimeout(200);
+  check(/reference number or add a photo/.test(await toast()) && (await rpcs('club_request_credits')).length === 0, 'GCash needs the reference or a photo');
+  await page.fill('[data-credit-buy] [name=reference]', 'GC-777');
+  await page.locator('[data-credit-buy] [name=receipt]').setInputFiles({ name: 'receipt.jpg', mimeType: 'image/jpeg', buffer: Buffer.from([255, 216, 255, 224, 0, 16]) });
+  await page.click('[data-credit-buy] [type=submit]'); await page.waitForTimeout(400);
+  const sent = (await rpcs('club_request_credits'))[0], upload = await page.evaluate(() => window.FAKE.ops.find(o => o[0] === 'upload'));
+  check(sent?.p_credits === 5000 && sent.p_method === 'GCash' && sent.p_reference === 'GC-777' && /^1\/\d+\.jpg$/.test(sent.p_receipt_path || '') && upload?.[1] === 'credit-receipts' && upload[2] === sent.p_receipt_path, `request sent with the receipt photo in the club's folder (${JSON.stringify(sent)})`);
+  const ledger = (await page.locator('[data-ledger]').innerText()).replace(/\s+/g, ' ');
+  check(/Bird entered · Derby/.test(ledger) && /PH-1/.test(ledger) && /−5/.test(ledger) && /1,495/.test(ledger), `credit history: birds entered with the balance (${ledger.slice(0, 160)})`);
+  check(/1 bird · 5 credits used/.test(await page.locator('[data-ledger-count]').innerText()), 'birds and credits used this month');
+  await open('/repo/pages/admin/billing/page.js', sample + data + `F.rpc.club_credit_status={club_id:1,club_name:'JMB Club',balance:3,bird_price:5,birds_left:0,low:true,pending:0,pending_credits:0};`);
+  check(/Not enough credits to enter a bird/.test(await page.locator('[data-credit-balance]').innerText()) && await page.locator('.credit-balance.is-empty').count() === 1, 'no credits: says so in red');
+
+  // Race entries show the credits left.
+  await open('/repo/pages/admin/entries/page.js', sample + `F.rpc.club_credit_status={club_id:1,balance:1495,bird_price:5,birds_left:299,low:false,pending:0};`, { fn: 'entriesPage' });
+  await page.waitForSelector('[data-entry-credits]:not([hidden])', { timeout: 3000 }).catch(() => {});
+  check(/1,495 credits · 299 birds/.test(await page.locator('[data-entry-credits]').innerText().catch(() => '')), 'Race entries: credits left in the header');
 
   // Warning pop-up and lock screen (whole app, club admin).
   const base = `F.rpc.has_admin_account=true;F.rpc.check_account_device={status:'ok'};F.session={user:{id:'u'}};F.tables.app_profiles=[{id:'u',role:'admin',username:'admin',club_id:1,is_active:true}];F.tables.clubs=[{id:1,name:'JMB Club'}];F.rpc.club_dismiss_warning=null;`;
