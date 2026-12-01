@@ -109,17 +109,15 @@ const dms=(value,pos,neg)=>{
   const total=Math.round(Math.abs(Number(value))*360000)/100,degrees=Math.floor(total/3600),minutes=Math.floor((total-degrees*3600)/60),seconds=(total-degrees*3600-minutes*60).toFixed(2).padStart(5,'0');
   return `${Number(value)<0?neg:pos} ${degrees}°${String(minutes).padStart(2,'0')}'${seconds}`;
 };
-// A release point's coordinates as on the race sheets:
-// "North · N 13°02'23.67  E 121°28'41.62" (the sector first, when known).
-export const coordinatesText=(latitude,longitude,sector)=>{
+// A release point's coordinates: "N 13°02'23.67  E 121°28'41.62".
+export const coordinatesText=(latitude,longitude)=>{
   const lat=dms(latitude,'N','S'),lon=dms(longitude,'E','W');
-  if(!lat||!lon)return '';
-  return `${sector?`${String(sector).trim()} · `:''}${lat}  ${lon}`;
+  return lat&&lon?`${lat}  ${lon}`:'';
 };
 // Header of a race on Results and the public results: release point, its
 // coordinates, release time, status and birds clocked of entered (e.g. 9/10).
 export const raceSummaryHtml = (race) => {
-  const coords=coordinatesText(race.latitude,race.longitude,race.sector);
+  const coords=coordinatesText(race.latitude,race.longitude);
   const entered=Number(race.entered)||0,clocked=Number(race.clocked)||0;
   const item=(label,value,cls='')=>`<div class="race-summary-item${cls}"><dt>${escapeHTML(label)}</dt><dd>${value}</dd></div>`;
   const lap=Number(race.lap)>0?`<p class="race-summary-lap">Lap ${escapeHTML(String(race.lap))}</p>`:'';

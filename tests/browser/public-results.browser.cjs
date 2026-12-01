@@ -22,7 +22,7 @@ module.exports = async (page, { open, check, OUT }) => {
   check(/Closed · final/.test(body) && /\bOpen\b/.test(body), 'shows the race status');
   const headers2 = await page.locator('[data-public-race-summaries] .race-summary').allInnerTexts();
   check(/Batangas Derby[\s\S]*Lap 2/.test(headers2[0]) && !/Lap/.test(headers2[1] || ''), `the lap shows under the race title (${headers2[0]?.slice(0, 60)})`);
-  check(headers2.length === 2 && /Batangas Derby/.test(headers2[0]) && /Batangas City/.test(headers2[0]) && headers2[0].includes("North · N 13°45'23.40  E 121°03'29.88") && /N 13°56'27.96  E 121°09'47.16/.test(headers2[1]) && !/· N 13°56/.test(headers2[1]) && /9:30:00\sAM/.test(headers2[0]) && /9\/10/.test(headers2[0]) && /2\/4/.test(headers2[1]) && /Closed · final/.test(headers2[1]), `race headers: location, coordinates, release time, clocked/entered (${headers2.map(h => h.replace(/\s+/g, ' ')).join(' | ')})`);
+  check(headers2.length === 2 && /Batangas Derby/.test(headers2[0]) && /Batangas City/.test(headers2[0]) && headers2[0].includes("N 13°45'23.40  E 121°03'29.88") && !/North/.test(headers2[0]) && /N 13°56'27.96  E 121°09'47.16/.test(headers2[1]) && /9:30:00\sAM/.test(headers2[0]) && /9\/10/.test(headers2[0]) && /2\/4/.test(headers2[1]) && /Closed · final/.test(headers2[1]), `race headers: location, coordinates, release time, clocked/entered (${headers2.map(h => h.replace(/\s+/g, ' ')).join(' | ')})`);
   const firstRank = await page.locator('[data-public-results-table] tbody tr').first().locator('.public-rank').innerText().catch(() => '');
   check(firstRank === '1', 'fastest bird ranked 1');
   check(/11:00:00\sAM/.test(body), `arrival shows seconds (${(body.match(/\d{1,2}:\d{2}(:\d{2})?\s[AP]M/) || [''])[0]})`);

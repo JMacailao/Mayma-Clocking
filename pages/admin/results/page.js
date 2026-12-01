@@ -5,12 +5,7 @@ import { raceRows, exportRaceToExcel } from '../../../assets/js/race-export.js';
 import { message } from '../../../assets/js/shared.js';
 import { reviewIssues, reviewHtml } from './review.js';
 
-// The club's race points, for the sector (North / South) in each race header.
-let racePoints=[];
-const raceSector=race=>(racePoints.find(point=>point.id===race.race_point_id)||racePoints.find(point=>point.location===race.release_location))?.sector||'';
-
 export async function render(view) {
- try{const {data:points}=await supabase.from('race_points').select('id,location,sector');racePoints=points||[];}catch{racePoints=[];}
  const season=document.createElement('section');season.className='panel';season.dataset.season='';season.hidden=true;
  const [{data:races,error:a},{data:entries,error:b},{data:clocks,error:c},{data:members,error:d}]=await Promise.all([supabase.from('races').select('*').order('id',{ascending:false}),supabase.from('race_entries').select('*'),supabase.from('clock_events').select('*'),supabase.from('members').select('id,member_no,full_name,loft_name')]);if(a||b||c||d)throw a||b||c||d;
  const rows=entries.map(e=>{const clock=clocks.find(x=>x.race_entry_id===e.id),race=races.find(x=>x.id===e.race_id),member=members.find(x=>x.id===e.member_id);const seconds=clock&&race?(new Date(clock.received_at_utc+'Z')-new Date(race.release_at_utc+'Z'))/1000:null;return {...e,clock,race,member,seconds,velocity:seconds>0?e.distance_m*60/seconds:null};});
@@ -44,5 +39,5 @@ function raceHeaders(list){
  const byRace=new Map();
  list.forEach(r=>{if(!r.race)return;const s=byRace.get(r.race.id)||{race:r.race,entered:0,clocked:0};s.entered++;if(r.clock&&r.clock.verification!=='rejected')s.clocked++;byRace.set(r.race.id,s);});
  if(!byRace.size)return '';
- return `<div class="race-summaries">${[...byRace.values()].map(({race,entered,clocked})=>raceSummaryHtml({name:race.name,lap:race.lap,location:race.release_location,latitude:race.release_latitude,longitude:race.release_longitude,sector:raceSector(race),release_at_utc:race.release_at_utc,status:race.status,entered,clocked})).join('')}</div>`;
+ return `<div class="race-summaries">${[...byRace.values()].map(({race,entered,clocked})=>raceSummaryHtml({name:race.name,lap:race.lap,location:race.release_location,latitude:race.release_latitude,longitude:race.release_longitude,release_at_utc:race.release_at_utc,status:race.status,entered,clocked})).join('')}</div>`;
 }
