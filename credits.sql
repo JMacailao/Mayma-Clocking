@@ -188,9 +188,9 @@ BEGIN
   INSERT INTO public.billing_log (club_id, action, detail, created_by) VALUES (v_club, 'credits requested', format('%s credits · %s %s', p_credits, v_row.pay_method, coalesce(v_row.pay_reference, '')), (SELECT auth.uid()));
   -- Tell the Super Admin(s): a club bought credits and waits for approval.
   PERFORM public._credits_notify(ARRAY(SELECT p.id FROM public.app_profiles AS p WHERE p.role = 'superadmin' AND p.is_active),
-    '💳 ' || (SELECT c.name FROM public.clubs AS c WHERE c.id = v_club) || ' bought ' || to_char(p_credits, 'FM999,999,999') || ' credits',
+    (SELECT c.name FROM public.clubs AS c WHERE c.id = v_club) || ' bought ' || to_char(p_credits, 'FM999,999,999') || ' credits',
     format('₱%s by %s%s. Check the payment and approve it on Billing.', to_char(p_credits, 'FM999,999,999'), v_row.pay_method, coalesce(' · Ref. ' || v_row.pay_reference, '')),
-    'pages/superadmin/billing/index.html', 'credits-' || v_row.id);
+    'pages/superadmin/billing/index.html', 'credit-request-' || v_row.id);
   RETURN v_row;
 END;
 $$;
@@ -241,8 +241,8 @@ BEGIN
   PERFORM public._credit_change(v_row.club_id, v_row.credits, 'purchase', v_row.receipt_no, v_row.id);
   INSERT INTO public.billing_log (club_id, action, detail, created_by) VALUES (v_row.club_id, 'credits approved', format('%s: %s credits', v_row.receipt_no, v_row.credits), (SELECT auth.uid()));
   PERFORM public._credits_notify(ARRAY(SELECT p.id FROM public.app_profiles AS p WHERE p.role = 'admin' AND p.is_active AND p.club_id = v_row.club_id),
-    '✅ ' || to_char(v_row.credits, 'FM999,999,999') || ' credits added',
-    format('Your credit request was approved (receipt %s). You can enter birds now.', v_row.receipt_no), 'pages/admin/billing/index.html', 'credits-' || v_row.id);
+    to_char(v_row.credits, 'FM999,999,999') || ' credits added',
+    format('Your credit request was approved (receipt %s). You can enter birds now.', v_row.receipt_no), 'pages/admin/billing/index.html', 'credit-ok-' || v_row.id);
   RETURN v_row;
 END;
 $$;
@@ -258,7 +258,7 @@ BEGIN
   IF v_row.id IS NULL THEN RAISE EXCEPTION 'Only a request still waiting can be declined.' USING ERRCODE = '22023'; END IF;
   INSERT INTO public.billing_log (club_id, action, detail, created_by) VALUES (v_row.club_id, 'credits declined', format('%s credits: %s', v_row.credits, v_row.decision_note), (SELECT auth.uid()));
   PERFORM public._credits_notify(ARRAY(SELECT p.id FROM public.app_profiles AS p WHERE p.role = 'admin' AND p.is_active AND p.club_id = v_row.club_id),
-    'Credit request declined', format('%s credits: %s', to_char(v_row.credits, 'FM999,999,999'), v_row.decision_note), 'pages/admin/billing/index.html', 'credits-' || v_row.id);
+    'Credit request declined', format('%s credits: %s', to_char(v_row.credits, 'FM999,999,999'), v_row.decision_note), 'pages/admin/billing/index.html', 'credit-no-' || v_row.id);
   RETURN v_row;
 END;
 $$;

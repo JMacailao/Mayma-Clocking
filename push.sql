@@ -198,12 +198,12 @@ BEGIN
   -- The member's login: by its first club record, or (member-clubs.sql) by a record in another club.
   FOR v_user IN SELECT p.id FROM public.app_profiles AS p WHERE p.role = 'member' AND p.is_active IS NOT FALSE
       AND (p.member_id = m.id OR (to_regclass('public.member_links') IS NOT NULL AND public._member_link_user(m.id) = p.id)) LOOP
-    PERFORM public._push_queue(v_user, '🕊 ' || v_ring || ' was clocked', r.name || ' · ' || v_detail
+    PERFORM public._push_queue(v_user, v_ring || ' was clocked', r.name || ' · ' || v_detail
       || CASE WHEN r.requires_show_up THEN E'\nBring it to the club for Show up before the race is closed.' ELSE '' END,
       'pages/member/history/index.html', 'clock-' || NEW.id);
   END LOOP;
   FOR v_user IN SELECT p.id FROM public.app_profiles AS p WHERE p.club_id = r.club_id AND p.role IN ('admin', 'staff') AND p.is_active IS NOT FALSE LOOP
-    PERFORM public._push_queue(v_user, '🕊 ' || v_ring || ' · ' || coalesce(m.full_name, 'Member'), r.name || ' · ' || v_detail,
+    PERFORM public._push_queue(v_user, v_ring || ' · ' || coalesce(m.full_name, 'Member'), r.name || ' · ' || v_detail,
       'pages/admin/raceday/index.html', 'clock-' || NEW.id);
   END LOOP;
   RETURN NULL;

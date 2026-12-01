@@ -75,7 +75,7 @@ async function mountErrors(view){
       {key:'username',label:'Who',render:r=>escapeHTML([r.username,r.club_name].filter(Boolean).join(' · ')||'Not signed in')},
       {key:'count',label:'Times',render:r=>String(r.count)},
       {key:'user_agent',label:'Device',render:r=>`<span class="small">${escapeHTML(/Android/.test(r.user_agent)?'Android':/iPhone|iPad/.test(r.user_agent)?'iPhone':/Windows/.test(r.user_agent)?'Windows':/Mac/.test(r.user_agent)?'Mac':'Other')}${r.app_version?` · app ${escapeHTML(r.app_version)}`:''}</span>`}
-    ],'No errors reported. 🎉',false)}`;
+    ],'No errors reported.',false)}`;
     panel.querySelector('[data-reload-errors]').onclick=load;
     const clear=panel.querySelector('[data-clear-errors]');
     if(clear)clear.onclick=async()=>{if(!confirm('Clear every error report?'))return;const {error:clearError}=await supabase.rpc('superadmin_clear_client_errors');if(clearError){message(clearError.message,'error');return;}load();};
