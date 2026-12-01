@@ -39,6 +39,7 @@
 --   entry-lock.sql
 --   bonding-per-race.sql
 --   results-sector.sql
+--   sticker-log.sql
 
 -- ============================================================================
 -- multi-club.sql
@@ -4709,6 +4710,8 @@ GRANT EXECUTE ON FUNCTION public.member_my_clubs(), public.member_join_club(bigi
 --   * A race not open, or not released yet, is refused with its name.
 --   * 10 wrong codes in 30 minutes pause sticker clocking for 30 minutes.
 -- The older submit_member_clock(race, code) stays for apps not reloaded yet.
+-- The work is done by _member_sticker_clock_core(); submit_member_sticker_clock()
+-- calls it (sticker-log.sql adds the member's Sticker log around it).
 --
 -- Run after sticker-barcodes.sql and member-clubs.sql. Safe to run again.
 
@@ -4721,7 +4724,7 @@ CREATE TABLE IF NOT EXISTS public.member_sticker_attempts (
 ALTER TABLE public.member_sticker_attempts ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.member_sticker_attempts FROM PUBLIC, anon, authenticated;
 
-CREATE OR REPLACE FUNCTION public.submit_member_sticker_clock(p_code text)
+CREATE OR REPLACE FUNCTION public._member_sticker_clock_core(p_code text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
   v_user uuid := (SELECT auth.uid());
@@ -4783,31 +4786,39 @@ BEGIN
   SELECT * INTO v_race FROM public.races WHERE id = v_entry.race_id;
   SELECT c.name INTO v_club FROM public.clubs AS c WHERE c.id = v_race.club_id;
   IF NOT (v_entry.member_id = ANY(v_on)) THEN
-    RETURN jsonb_build_object('status', 'rejected', 'message', format('This sticker is entered in %s (%s), which is switched Off. Turn it On in Settings → My clubs, then try again.', v_race.name, v_club));
+    RETURN jsonb_build_object('status', 'rejected', 'race_id', v_race.id, 'race', v_race.name, 'pigeon_ring', v_entry.pigeon_ring, 'message', format('This sticker is entered in %s (%s), which is switched Off. Turn it On in Settings → My clubs, then try again.', v_race.name, v_club));
   END IF;
 
   -- Already clocked: its receipt (even after the race closed).
   SELECT c.* INTO v_clock FROM public.clock_events AS c WHERE c.race_entry_id = v_entry.id;
   IF FOUND THEN
-    RETURN jsonb_build_object('status', 'duplicate', 'message', 'This pigeon already has a receipt.', 'receipt_id', v_clock.id, 'received_at_utc', v_clock.received_at_utc,
+    RETURN jsonb_build_object('status', 'duplicate', 'race_id', v_race.id, 'message', 'This pigeon already has a receipt.', 'receipt_id', v_clock.id, 'received_at_utc', v_clock.received_at_utc,
       'pigeon_ring', v_entry.pigeon_ring, 'barcode', v_entry.barcode, 'race', v_race.name, 'club_name', v_club)
       || COALESCE(public._clock_receipt_details(v_entry.id, v_clock.id), '{}'::jsonb);
   END IF;
   IF v_race.status <> 'open' THEN
-    RETURN jsonb_build_object('status', 'rejected', 'message', format('This sticker is entered in %s (%s), which is not open for clocking.', v_race.name, v_club));
+    RETURN jsonb_build_object('status', 'rejected', 'race_id', v_race.id, 'race', v_race.name, 'pigeon_ring', v_entry.pigeon_ring, 'message', format('This sticker is entered in %s (%s), which is not open for clocking.', v_race.name, v_club));
   END IF;
   v_now := clock_timestamp() AT TIME ZONE 'UTC';
   IF v_race.release_at_utc IS NULL OR v_now <= v_race.release_at_utc THEN
-    RETURN jsonb_build_object('status', 'rejected', 'message', format('%s (%s) has not been released yet.', v_race.name, v_club));
+    RETURN jsonb_build_object('status', 'rejected', 'race_id', v_race.id, 'race', v_race.name, 'pigeon_ring', v_entry.pigeon_ring, 'message', format('%s (%s) has not been released yet.', v_race.name, v_club));
   END IF;
 
   INSERT INTO public.clock_events (race_entry_id, pigeon_ring, received_at_utc, source, verification)
   VALUES (v_entry.id, v_entry.pigeon_ring, v_now, 'barcode', 'provisional') RETURNING * INTO v_clock;
-  RETURN jsonb_build_object('status', 'accepted', 'message', format('Clocked in %s (%s). Server time recorded, provisional until the club verifies it.', v_race.name, v_club),
+  RETURN jsonb_build_object('status', 'accepted', 'race_id', v_race.id, 'message', format('Clocked in %s (%s). Server time recorded, provisional until the club verifies it.', v_race.name, v_club),
     'receipt_id', v_clock.id, 'received_at_utc', v_clock.received_at_utc, 'pigeon_ring', v_entry.pigeon_ring, 'barcode', v_entry.barcode,
     'race', v_race.name, 'club_name', v_club)
     || COALESCE(public._clock_receipt_details(v_entry.id, v_clock.id), '{}'::jsonb);
 END;
+$$;
+REVOKE ALL ON FUNCTION public._member_sticker_clock_core(text) FROM PUBLIC, anon, authenticated;
+
+-- What the app calls. sticker-log.sql replaces it with one that also writes
+-- the Sticker log.
+CREATE OR REPLACE FUNCTION public.submit_member_sticker_clock(p_code text)
+RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $$
+  SELECT public._member_sticker_clock_core(p_code);
 $$;
 REVOKE ALL ON FUNCTION public.submit_member_sticker_clock(text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.submit_member_sticker_clock(text) TO authenticated;
@@ -5447,6 +5458,75 @@ REVOKE ALL ON FUNCTION public.public_race_summaries(bigint, date) FROM PUBLIC, a
 GRANT EXECUTE ON FUNCTION public.public_race_summaries(bigint, date) TO anon, authenticated;
 COMMENT ON FUNCTION public.public_race_summaries(bigint, date) IS
   'Public race headers for a club and Philippines-local race date: release point, coordinates, release time, status, birds clocked / entered, lap, sector (North / South); no member data.';
+
+NOTIFY pgrst, 'reload schema';
+
+
+-- ============================================================================
+-- sticker-log.sql
+-- ============================================================================
+-- AvilonX Clocking: the Sticker log.
+--
+-- Every sticker code a member sends on Clocking → Sticker is logged, whether it
+-- worked or not:
+--   * the code as typed or scanned;
+--   * the server time;
+--   * the result: accepted (clocked), duplicate (already clocked),
+--     rejected (not clocked) or locked (paused after too many wrong codes);
+--   * the reason, and the race and ring when the code matched an entry.
+-- The member sees their own log (Clocking history → Sticker log). The club
+-- admin and staff see their club's (Clocking → Sticker log). Rows older than
+-- 90 days are deleted.
+--
+-- Run after sticker-auto-race.sql. Safe to run again.
+
+CREATE TABLE IF NOT EXISTS public.member_sticker_log (
+  id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  member_id bigint REFERENCES public.members(id) ON DELETE SET NULL,
+  club_id bigint REFERENCES public.clubs(id) ON DELETE CASCADE,
+  code text NOT NULL,
+  status text NOT NULL CHECK (status IN ('accepted', 'duplicate', 'rejected', 'locked')),
+  message text,
+  race_id bigint REFERENCES public.races(id) ON DELETE SET NULL,
+  race_name text,
+  pigeon_ring text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS member_sticker_log_user_time ON public.member_sticker_log (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS member_sticker_log_club_time ON public.member_sticker_log (club_id, created_at DESC);
+ALTER TABLE public.member_sticker_log ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.member_sticker_log FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.member_sticker_log TO authenticated;
+DROP POLICY IF EXISTS member_sticker_log_read ON public.member_sticker_log;
+CREATE POLICY member_sticker_log_read ON public.member_sticker_log FOR SELECT TO authenticated USING (
+  user_id = (SELECT auth.uid())
+  OR (public.can_manage_club_data() AND club_id = public.current_club_id()));
+
+-- The app's sticker clocking: the work, then one log row (never fails the clocking).
+CREATE OR REPLACE FUNCTION public.submit_member_sticker_clock(p_code text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_result jsonb := public._member_sticker_clock_core(p_code);
+  v_race public.races%ROWTYPE;
+BEGIN
+  BEGIN
+    IF (v_result ->> 'race_id') IS NOT NULL THEN
+      SELECT * INTO v_race FROM public.races WHERE id = (v_result ->> 'race_id')::bigint;
+    END IF;
+    INSERT INTO public.member_sticker_log (user_id, member_id, club_id, code, status, message, race_id, race_name, pigeon_ring)
+    VALUES ((SELECT auth.uid()), public.current_member_id(), COALESCE(v_race.club_id, public.current_club_id()),
+            left(btrim(p_code), 120), v_result ->> 'status', v_result ->> 'message',
+            v_race.id, COALESCE(v_result ->> 'race', v_race.name), v_result ->> 'pigeon_ring');
+    DELETE FROM public.member_sticker_log WHERE user_id = (SELECT auth.uid()) AND created_at < now() - interval '90 days';
+  EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'Sticker log not written: %', SQLERRM;
+  END;
+  RETURN v_result;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.submit_member_sticker_clock(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.submit_member_sticker_clock(text) TO authenticated;
 
 NOTIFY pgrst, 'reload schema';
 

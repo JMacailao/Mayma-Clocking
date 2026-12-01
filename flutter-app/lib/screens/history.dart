@@ -23,6 +23,8 @@ class _Row {
 
 class _HistoryScreenState extends State<HistoryScreen> {
   late Future<List<_Row>> _rows = _load();
+  late Future<List<Map<String, dynamic>>> _log = Api.stickerLog();
+  bool _stickers = false;
 
   Future<List<_Row>> _load() async {
     final ids = await Api.myMemberIds(widget.profile);
@@ -41,14 +43,17 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   Widget build(BuildContext context) => RefreshIndicator(
         onRefresh: () async {
-          final next = _load();
-          setState(() => _rows = next);
-          await next;
+          final next = _load(), log = Api.stickerLog();
+          setState(() {
+            _rows = next;
+            _log = log;
+          });
+          await Future.wait([next, log]);
         },
-        child: FutureBuilder<List<_Row>>(
+        child: _stickers ? _stickerLog() : FutureBuilder<List<_Row>>(
           future: _rows,
           builder: (context, snap) {
-            final children = <Widget>[AvHeader(title: 'Clocking history', club: widget.club, pigeon: 'pigeon-side')];
+            final children = <Widget>[AvHeader(title: 'Clocking history', club: widget.club, pigeon: 'pigeon-side'), _tabs()];
             if (snap.connectionState != ConnectionState.done) {
               children.add(const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator())));
             } else if (snap.hasError) {
@@ -67,6 +72,39 @@ class _HistoryScreenState extends State<HistoryScreen> {
             return ListView(padding: EdgeInsets.zero, children: children);
           },
         ),
+      );
+
+  Widget _tabs() => Padding(
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 0),
+        child: SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(value: false, label: Text('Receipts'), icon: Icon(Icons.receipt_long_outlined)),
+            ButtonSegment(value: true, label: Text('Sticker log'), icon: Icon(Icons.qr_code_2)),
+          ],
+          selected: {_stickers},
+          onSelectionChanged: (v) => setState(() => _stickers = v.first),
+        ),
+      );
+
+  /// Every sticker code sent, clocked or not: code, time, result and reason.
+  Widget _stickerLog() => FutureBuilder<List<Map<String, dynamic>>>(
+        future: _log,
+        builder: (context, snap) {
+          final children = <Widget>[AvHeader(title: 'Clocking history', club: widget.club, pigeon: 'pigeon-side'), _tabs()];
+          if (snap.connectionState != ConnectionState.done) {
+            children.add(const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator())));
+          } else if (snap.hasError) {
+            children.add(Padding(padding: const EdgeInsets.all(18), child: Note(errorText(snap.error!), kind: NoteKind.bad)));
+          } else if (snap.data!.isEmpty) {
+            children.add(const Padding(padding: EdgeInsets.all(18), child: Note('No sticker codes sent yet. Every code you send on Clocking → Sticker shows here, clocked or not.')));
+          } else {
+            children.add(const SizedBox(height: 8));
+            for (final row in snap.data!) {
+              children.add(Padding(padding: const EdgeInsets.fromLTRB(18, 0, 18, 10), child: StickerLogCard(row)));
+            }
+          }
+          return ListView(padding: EdgeInsets.zero, children: children);
+        },
       );
 
   Widget _card(_Row r) {
@@ -89,6 +127,45 @@ class _HistoryScreenState extends State<HistoryScreen> {
             Expanded(child: Text(phDateTime(r.clock['received_at_utc']), style: const TextStyle(fontWeight: FontWeight.w700))),
             Text(source, style: const TextStyle(color: AvColors.muted, fontSize: 13)),
           ]),
+        ]),
+      ),
+    );
+  }
+}
+
+/// One sticker code sent: the code, the result, the time, race and ring, and why
+/// it was not clocked.
+class StickerLogCard extends StatelessWidget {
+  const StickerLogCard(this.row, {super.key});
+  final Map<String, dynamic> row;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = row['status'];
+    final (text, kind) = switch (status) {
+      'accepted' => ('✓ Clocked', NoteKind.ok),
+      'duplicate' => ('Already clocked', NoteKind.info),
+      'locked' => ('✗ Paused', NoteKind.bad),
+      _ => ('✗ Not clocked', NoteKind.bad),
+    };
+    final refused = status == 'rejected' || status == 'locked';
+    final raceRing = [row['race_name'], row['pigeon_ring']].where((v) => v != null && '$v'.isNotEmpty).join(' · ');
+    return Card(
+      color: refused ? const Color(0xFFFFF7F7) : null,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(
+              child: Text('${row['code'] ?? ''}', style: const TextStyle(fontFamily: 'monospace', fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: 1)),
+            ),
+            Pill(text, kind: kind),
+          ]),
+          const SizedBox(height: 4),
+          Text(phDateTime(row['created_at']), style: const TextStyle(fontWeight: FontWeight.w700)),
+          if (raceRing.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(raceRing, style: const TextStyle(color: AvColors.muted))),
+          if (refused && row['message'] != null)
+            Padding(padding: const EdgeInsets.only(top: 6), child: Text('${row['message']}', style: const TextStyle(color: AvColors.bad, fontSize: 13))),
         ]),
       ),
     );
