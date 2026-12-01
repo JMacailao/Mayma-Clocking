@@ -10,7 +10,7 @@ module.exports = async (page, { open, check, sample, OUT }) => {
   await page.selectOption('#race-filter', 'all');
   const heads = await page.locator('#results-table .race-summary').allInnerTexts();
   const derby = (heads.find(h => /Batangas Derby/.test(h)) || '').replace(/\s+/g, ' ');
-  check(heads.length === 2 && /Batangas/.test(derby) && derby.includes("North · N 13°45'23.40 E 121°03'29.88") && /2\/3 birds/.test(derby) && /Open/.test(derby), `a header per race: location, coordinates, release time, clocked/entered (${derby})`);
+  check(heads.length === 2 && /Batangas/.test(derby) && derby.includes("N 13°45'23.40 E 121°03'29.88") && !/North/.test(derby) && /2\/3 birds/.test(derby) && /Open/.test(derby), `a header per race: location, coordinates, release time, clocked/entered (${derby})`);
   await page.selectOption('#race-filter', '4');
   const practice = await page.locator('#results-table .race-summary').allInnerTexts();
   check(practice.length === 1 && /Practice toss/.test(practice[0]) && /1\/1/.test(practice[0]) && /Closed · final/.test(practice[0]), 'one race chosen: only its header');
