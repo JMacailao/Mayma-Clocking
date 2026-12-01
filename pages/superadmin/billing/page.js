@@ -3,6 +3,7 @@
 // club: add or remove credits, price per bird, warning, close / reopen, its
 // credit history and its old bills (billing.sql).
 import { supabase, escapeHTML, message, authError, formatDate, loadSpreadsheetParser } from '../../../assets/js/shared.js';
+import { mountPush } from '../../../assets/js/push.js';
 import { money, credits, requestTag, ledgerTable, printCreditReceipt, RECEIPT_BUCKET, QR_BUCKET, paymentCardsHtml, bindCopyButtons, period, statusTag, printBill } from '../../../assets/js/billing.js';
 
 export async function render(view) {
@@ -22,6 +23,7 @@ export async function render(view) {
     </form>
     <div class="pay-admin-list" data-pay-list></div></section>
   <section class="panel"><div class="panel-heading"><h3>Clubs</h3><div class="billing-toolbar"><span class="count-pill" data-club-totals></span><button class="button secondary" type="button" data-bill-export>Export Excel</button></div></div><div data-bill-table></div></section>
+  <section class="panel narrow" data-push-panel hidden></section>
   <dialog class="billing-dialog" data-club-dialog aria-labelledby="billing-club-title"><section class="panel" data-club-panel></section></dialog>`;
   const table = view.querySelector('[data-bill-table]'), dialog = view.querySelector('[data-club-dialog]'), panel = view.querySelector('[data-club-panel]');
   const clubName = id => clubs.find(c => Number(c.club_id) === Number(id))?.club_name || `Club ${id}`;
@@ -196,5 +198,7 @@ export async function render(view) {
     });
   }
   dialog.addEventListener('close', () => { delete panel.dataset.club; });
+  // Notifications on this phone or computer when a club buys credits (push.sql).
+  mountPush(view.querySelector('[data-push-panel]'), { what: 'Get a notification on this phone or computer when a club buys credits (and when a club asks for AvilonX on the website).' }).catch(error => console.warn('Notification settings unavailable:', error));
   await Promise.all([load(), loadPay()]);
 }

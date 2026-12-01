@@ -904,4 +904,24 @@ DO $$ DECLARE v_super uuid := (SELECT id FROM public.app_profiles WHERE username
   PERFORM set_config('request.jwt.claim.sub', '', true);
 END $$;
 
+-- Credit notifications: the Super Admin when a club asks for credits; the club admin when approved or declined.
+DO $$ DECLARE v_super uuid := (SELECT id FROM public.app_profiles WHERE username = 'billsuper'); v_admin uuid := (SELECT id FROM public.app_profiles WHERE username = 'billadmin'); v_req public.credit_purchases; BEGIN
+  INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth) VALUES
+    (v_super, 'https://push.test/super', repeat('a', 60), repeat('b', 20)), (v_admin, 'https://push.test/admin', repeat('a', 60), repeat('b', 20));
+  PERFORM set_config('request.jwt.claim.sub', v_admin::text, true);
+  v_req := public.club_request_credits(2500, 'GCash', 'GC-NOTIFY');
+  ASSERT (SELECT count(*) FROM public.push_outbox WHERE user_id = v_super AND title LIKE '%bought 2,500 credits' AND body LIKE '%GC-NOTIFY%' AND url = 'pages/superadmin/billing/index.html') = 1, 'the Super Admin is notified of the request';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.push_outbox WHERE user_id = v_admin AND tag = 'credits-' || v_req.id), 'the club admin is not notified of their own request';
+  PERFORM set_config('request.jwt.claim.sub', v_super::text, true);
+  PERFORM public.superadmin_approve_credits(v_req.id);
+  ASSERT (SELECT count(*) FROM public.push_outbox WHERE user_id = v_admin AND title LIKE '%2,500 credits added' AND url = 'pages/admin/billing/index.html') = 1, 'the club admin is notified when approved';
+  PERFORM set_config('request.jwt.claim.sub', v_admin::text, true);
+  v_req := public.club_request_credits(300, 'Cash', '');
+  PERFORM set_config('request.jwt.claim.sub', v_super::text, true);
+  PERFORM public.superadmin_decline_credits(v_req.id, 'Not received');
+  ASSERT (SELECT count(*) FROM public.push_outbox WHERE user_id = v_admin AND title = 'Credit request declined' AND body LIKE '%Not received%') = 1, 'the club admin is notified when declined';
+  DELETE FROM public.push_subscriptions WHERE endpoint LIKE 'https://push.test/%';
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+END $$;
+
 SELECT 'All database checks passed.' AS result;

@@ -34,7 +34,7 @@ export async function render(view) {
   mountRequests(view);
   mountErrors(view);
   const pushPanel=document.createElement('section');pushPanel.className='panel narrow';pushPanel.hidden=true;view.append(pushPanel);
-  mountPush(pushPanel,{what:'Get a notification on this phone or computer when a club asks for AvilonX on the website.'}).catch(error=>console.warn('Notification settings unavailable:',error));
+  mountPush(pushPanel,{what:'Get a notification on this phone or computer when a club asks for AvilonX on the website or buys credits.'}).catch(error=>console.warn('Notification settings unavailable:',error));
 }
 
 // Requests sent from the landing page's "Get AvilonX for your club" form (landing.sql).
