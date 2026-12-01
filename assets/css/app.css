@@ -2169,3 +2169,13 @@ body:is([data-view="clocking"],[data-view="member-clocking"]) .topbar::after{bac
 .entries-head .entries-bond-toggle:has(input:disabled){opacity:.65;cursor:not-allowed}
 .entries-bird[hidden]{display:none}
 .race-summary-coords{white-space:pre-wrap}
+/* Sticker log (member Clocking history and club Clocking). */
+.sticker-code{font:600 13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.04em;padding:2px 8px;border-radius:6px;background:#eef3fb;color:#0f2a55;word-break:break-all}
+.sticker-log .pc-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.sticker-reason span{color:var(--bad);font-size:12px}
+.sticker-log td[data-label="Reason"]{max-width:340px;color:#7f1d1d;font-size:12px}
+.history-tabs{margin:0 0 12px}
+.sticker-log .sticker-result{display:inline-block;padding:1px 10px;border-radius:999px;background:#edf1f5;color:#64748b;font-size:12px;font-weight:600;white-space:nowrap}
+.sticker-log .sticker-result.is-ok{background:#e3f4ea;color:#1c7a45}
+.sticker-log .sticker-result.is-dq{background:#fde7e7;color:#b42323}
+.sticker-log td[data-label="Reason"]{white-space:normal;min-width:220px}

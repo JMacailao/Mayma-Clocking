@@ -7,6 +7,8 @@
 --   * A race not open, or not released yet, is refused with its name.
 --   * 10 wrong codes in 30 minutes pause sticker clocking for 30 minutes.
 -- The older submit_member_clock(race, code) stays for apps not reloaded yet.
+-- The work is done by _member_sticker_clock_core(); submit_member_sticker_clock()
+-- calls it (sticker-log.sql adds the member's Sticker log around it).
 --
 -- Run after sticker-barcodes.sql and member-clubs.sql. Safe to run again.
 
@@ -19,7 +21,7 @@ CREATE TABLE IF NOT EXISTS public.member_sticker_attempts (
 ALTER TABLE public.member_sticker_attempts ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.member_sticker_attempts FROM PUBLIC, anon, authenticated;
 
-CREATE OR REPLACE FUNCTION public.submit_member_sticker_clock(p_code text)
+CREATE OR REPLACE FUNCTION public._member_sticker_clock_core(p_code text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
   v_user uuid := (SELECT auth.uid());
@@ -81,31 +83,39 @@ BEGIN
   SELECT * INTO v_race FROM public.races WHERE id = v_entry.race_id;
   SELECT c.name INTO v_club FROM public.clubs AS c WHERE c.id = v_race.club_id;
   IF NOT (v_entry.member_id = ANY(v_on)) THEN
-    RETURN jsonb_build_object('status', 'rejected', 'message', format('This sticker is entered in %s (%s), which is switched Off. Turn it On in Settings → My clubs, then try again.', v_race.name, v_club));
+    RETURN jsonb_build_object('status', 'rejected', 'race_id', v_race.id, 'race', v_race.name, 'pigeon_ring', v_entry.pigeon_ring, 'message', format('This sticker is entered in %s (%s), which is switched Off. Turn it On in Settings → My clubs, then try again.', v_race.name, v_club));
   END IF;
 
   -- Already clocked: its receipt (even after the race closed).
   SELECT c.* INTO v_clock FROM public.clock_events AS c WHERE c.race_entry_id = v_entry.id;
   IF FOUND THEN
-    RETURN jsonb_build_object('status', 'duplicate', 'message', 'This pigeon already has a receipt.', 'receipt_id', v_clock.id, 'received_at_utc', v_clock.received_at_utc,
+    RETURN jsonb_build_object('status', 'duplicate', 'race_id', v_race.id, 'message', 'This pigeon already has a receipt.', 'receipt_id', v_clock.id, 'received_at_utc', v_clock.received_at_utc,
       'pigeon_ring', v_entry.pigeon_ring, 'barcode', v_entry.barcode, 'race', v_race.name, 'club_name', v_club)
       || COALESCE(public._clock_receipt_details(v_entry.id, v_clock.id), '{}'::jsonb);
   END IF;
   IF v_race.status <> 'open' THEN
-    RETURN jsonb_build_object('status', 'rejected', 'message', format('This sticker is entered in %s (%s), which is not open for clocking.', v_race.name, v_club));
+    RETURN jsonb_build_object('status', 'rejected', 'race_id', v_race.id, 'race', v_race.name, 'pigeon_ring', v_entry.pigeon_ring, 'message', format('This sticker is entered in %s (%s), which is not open for clocking.', v_race.name, v_club));
   END IF;
   v_now := clock_timestamp() AT TIME ZONE 'UTC';
   IF v_race.release_at_utc IS NULL OR v_now <= v_race.release_at_utc THEN
-    RETURN jsonb_build_object('status', 'rejected', 'message', format('%s (%s) has not been released yet.', v_race.name, v_club));
+    RETURN jsonb_build_object('status', 'rejected', 'race_id', v_race.id, 'race', v_race.name, 'pigeon_ring', v_entry.pigeon_ring, 'message', format('%s (%s) has not been released yet.', v_race.name, v_club));
   END IF;
 
   INSERT INTO public.clock_events (race_entry_id, pigeon_ring, received_at_utc, source, verification)
   VALUES (v_entry.id, v_entry.pigeon_ring, v_now, 'barcode', 'provisional') RETURNING * INTO v_clock;
-  RETURN jsonb_build_object('status', 'accepted', 'message', format('Clocked in %s (%s). Server time recorded, provisional until the club verifies it.', v_race.name, v_club),
+  RETURN jsonb_build_object('status', 'accepted', 'race_id', v_race.id, 'message', format('Clocked in %s (%s). Server time recorded, provisional until the club verifies it.', v_race.name, v_club),
     'receipt_id', v_clock.id, 'received_at_utc', v_clock.received_at_utc, 'pigeon_ring', v_entry.pigeon_ring, 'barcode', v_entry.barcode,
     'race', v_race.name, 'club_name', v_club)
     || COALESCE(public._clock_receipt_details(v_entry.id, v_clock.id), '{}'::jsonb);
 END;
+$$;
+REVOKE ALL ON FUNCTION public._member_sticker_clock_core(text) FROM PUBLIC, anon, authenticated;
+
+-- What the app calls. sticker-log.sql replaces it with one that also writes
+-- the Sticker log.
+CREATE OR REPLACE FUNCTION public.submit_member_sticker_clock(p_code text)
+RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $$
+  SELECT public._member_sticker_clock_core(p_code);
 $$;
 REVOKE ALL ON FUNCTION public.submit_member_sticker_clock(text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.submit_member_sticker_clock(text) TO authenticated;

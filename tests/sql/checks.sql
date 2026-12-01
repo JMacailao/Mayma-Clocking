@@ -719,6 +719,13 @@ DO $$ DECLARE v_user uuid; v_entry bigint; v_race bigint; v_club bigint; r jsonb
   r := public.submit_member_sticker_clock('NOPE10');
   ASSERT r->>'message' LIKE '%paused for 30 minutes%', 'paused: ' || r::text;
   ASSERT (public.submit_member_sticker_clock('222'))->>'status' = 'locked', 'even the right code waits while paused';
+  -- Sticker log: every code sent, with its result, time, reason, race and ring.
+  ASSERT (SELECT count(*) FROM public.member_sticker_log WHERE user_id = v_user AND status = 'accepted' AND code = '222' AND race_id = v_race AND pigeon_ring IS NOT NULL AND club_id = v_club) = 1, 'log: the clocking';
+  ASSERT (SELECT count(*) FROM public.member_sticker_log WHERE user_id = v_user AND status = 'duplicate') >= 1, 'log: already clocked';
+  ASSERT (SELECT count(*) FROM public.member_sticker_log WHERE user_id = v_user AND status = 'rejected' AND message LIKE '%not been released yet%' AND race_name IS NOT NULL) = 1, 'log: not released, with the race';
+  ASSERT (SELECT count(*) FROM public.member_sticker_log WHERE user_id = v_user AND status = 'rejected' AND code LIKE 'NOPE%' AND race_id IS NULL) = 10, 'log: the 10 wrong codes';
+  ASSERT (SELECT count(*) FROM public.member_sticker_log WHERE user_id = v_user AND status = 'locked') = 1, 'log: paused';
+  ASSERT (SELECT bool_and(created_at IS NOT NULL AND member_id IS NOT NULL) FROM public.member_sticker_log WHERE user_id = v_user), 'log: time and member on every row';
   DELETE FROM public.member_sticker_attempts;
   DELETE FROM public.clock_events WHERE race_entry_id = v_entry;
   PERFORM set_config('request.jwt.claim.sub', '', true);
@@ -773,6 +780,30 @@ DO $$ DECLARE v_admin uuid := (SELECT id FROM public.app_profiles WHERE username
   RESET ROLE;
   PERFORM set_config('request.jwt.claim.sub', '', true);
   DELETE FROM public.race_entries WHERE race_id = v_race; DELETE FROM public.races WHERE id = v_race;
+END $$;
+
+-- Sticker log: a member reads only their own rows; the club admin reads the club's.
+DO $$ DECLARE v_member_user uuid; v_club bigint; v_other uuid; v_admin uuid; n bigint; BEGIN
+  SELECT user_id, club_id INTO v_member_user, v_club FROM public.member_sticker_log ORDER BY id LIMIT 1;
+  INSERT INTO auth.users (email) VALUES ('log-other@users.mayma.invalid') RETURNING id INTO v_other;
+  INSERT INTO public.member_sticker_log (user_id, club_id, code, status) VALUES (v_other, v_club, 'OTHER', 'rejected');
+  INSERT INTO auth.users (email) VALUES ('log-admin@users.mayma.invalid') RETURNING id INTO v_admin;
+  INSERT INTO public.app_profiles (id, role, username, club_id, is_active) VALUES (v_admin, 'admin', 'logadmin', v_club, true);
+  PERFORM set_config('request.jwt.claim.sub', v_member_user::text, true);
+  SET LOCAL ROLE authenticated;
+  SELECT count(*) INTO n FROM public.member_sticker_log WHERE user_id <> v_member_user;
+  ASSERT n = 0, 'a member sees only their own sticker log';
+  SELECT count(*) INTO n FROM public.member_sticker_log;
+  ASSERT n > 0, 'a member sees their sticker log';
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claim.sub', v_admin::text, true);
+  SET LOCAL ROLE authenticated;
+  SELECT count(*) INTO n FROM public.member_sticker_log WHERE code = 'OTHER';
+  ASSERT n = 1, 'the club admin sees the club''s sticker log';
+  SELECT count(*) INTO n FROM public.member_sticker_log WHERE club_id IS DISTINCT FROM v_club;
+  ASSERT n = 0, 'the club admin sees no other club''s log';
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claim.sub', '', true);
 END $$;
 
 SELECT 'All database checks passed.' AS result;
