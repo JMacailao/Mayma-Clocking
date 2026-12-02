@@ -90,8 +90,12 @@ void main() {
         {'name': 'AvilonX.apk', 'browser_download_url': 'https://github.com/x/AvilonX.apk'},
       ],
     });
-    expect(r?.versionCode, 6);
+    expect(r?.version, 10006);
     expect(r?.versionName, '1.0.6');
+    final newer = parseRelease({'tag_name': 'android-1.1.0', 'assets': [{'name': 'AvilonX.apk', 'browser_download_url': 'https://github.com/x/AvilonX.apk'}]});
+    expect(newer?.versionName, '1.1.0');
+    expect(newer!.version > r!.version, isTrue);
+    expect(versionNumber('1.10.0')! > versionNumber('1.9.9')!, isTrue);
     expect(parseRelease({'tag_name': 'v2', 'assets': []}), isNull);
     expect(parseRelease({'tag_name': 'android-1.0.6', 'assets': []}), isNull);
   });
