@@ -5955,6 +5955,23 @@ BEGIN
 END;
 $$;
 
+-- One price per bird for every club at once (Billing → Price per bird for all clubs).
+CREATE OR REPLACE FUNCTION public.superadmin_set_bird_price_all(p_price numeric)
+RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_count integer;
+BEGIN
+  PERFORM public._billing_superadmin();
+  IF p_price IS NULL OR p_price < 0 OR p_price > 10000 THEN RAISE EXCEPTION 'Enter a price from 0 to 10,000.' USING ERRCODE = '22023'; END IF;
+  UPDATE public.clubs SET bird_price = round(p_price, 2) WHERE bird_price IS DISTINCT FROM round(p_price, 2);
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  INSERT INTO public.billing_log (club_id, action, detail, created_by)
+    SELECT c.id, 'price', 'Price per bird (all clubs): ' || round(p_price, 2), (SELECT auth.uid()) FROM public.clubs AS c;
+  RETURN v_count;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.superadmin_set_bird_price_all(numeric) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.superadmin_set_bird_price_all(numeric) TO authenticated;
+
 REVOKE ALL ON FUNCTION public.club_credit_status(), public.club_request_credits(integer, text, text, text, text), public.club_cancel_credit_request(bigint),
   public.superadmin_credit_overview(), public.superadmin_approve_credits(bigint, text), public.superadmin_decline_credits(bigint, text),
   public.superadmin_adjust_credits(bigint, numeric, text) FROM PUBLIC, anon;

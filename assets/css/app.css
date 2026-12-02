@@ -2263,3 +2263,29 @@ body:is([data-view="clocking"],[data-view="member-clocking"]) .topbar::after{bac
 .ch-counts{display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .count-pill.is-refused{border-color:#f5c2c2;color:#b42323;background:#fff5f5}
 .ch-note{margin:0 0 4px;color:var(--muted)}
+.price-all{flex-wrap:wrap;align-items:flex-end;gap:10px;margin:0 0 14px;padding:12px;border:1px dashed var(--line);border-radius:14px}.price-all .small{width:100%;color:var(--muted)}
+.pay-form[hidden]{display:none}.price-all .field{min-width:220px}
+/* Super Admin → Billing: tabs, summary boxes, club accounts. */
+.billing-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:0 0 14px;padding:4px;border-radius:12px;background:#f1f5fb}
+.billing-tabs [role=tab]{position:relative;min-height:40px;border:0;border-radius:9px;background:transparent;color:var(--ink);font-weight:700;font-size:13.5px;cursor:pointer}
+.billing-tabs [role=tab]:hover{background:#e6edf8}
+.billing-tabs [aria-selected=true]{background:#0a5bd3;color:#fff;box-shadow:0 6px 16px -8px #0a5bd3}
+.billing-tabs [role=tab]:focus-visible{outline:2px solid #0a5bd3;outline-offset:2px}
+.billing-tabs .tab-badge{display:inline-grid;place-items:center;min-width:20px;height:20px;margin-left:4px;padding:0 6px;border-radius:999px;background:#e11d48;color:#fff;font-size:11px}
+.billing-tabs .tab-badge[hidden]{display:none}
+.billing-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:0 0 14px}
+.billing-stat{display:grid;gap:4px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:#fff}
+.billing-stat span{color:var(--muted);font-size:14px}
+.billing-stat strong{font-size:22px;font-weight:800;letter-spacing:-.01em}
+.billing-stat small{color:var(--muted);font-size:11px}
+.billing-export{display:inline-flex;align-items:center;gap:6px}
+[data-billing-pane][hidden]{display:none}
+@media (max-width:720px){
+  .billing-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .billing-stats{grid-template-columns:1fr 1fr 1fr;gap:8px}
+  .billing-stat{padding:10px 12px}
+  .billing-stat strong{font-size:18px}
+}
+.billing-tabs [role=tab][aria-selected=true],.page-view .billing-tabs [role=tab][aria-selected=true]{background:#0a5bd3;color:#fff}
+.billing-tabs [role=tab]{min-height:var(--target)}@media (max-width:720px){.billing-tabs [role=tab]{min-height:44px}}
+[data-tab-pane][hidden]{display:none}

@@ -994,4 +994,18 @@ DO $$ DECLARE v_club bigint; v_member bigint; v_user uuid; n int; r record; BEGI
   DELETE FROM public.member_sticker_log WHERE user_id = v_user;
 END $$;
 
+-- One price per bird for all clubs (Super Admin only).
+DO $$ DECLARE v_super uuid := (SELECT id FROM public.app_profiles WHERE username = 'billsuper'); v_admin uuid := (SELECT id FROM public.app_profiles WHERE username = 'billadmin'); v_failed boolean; BEGIN
+  PERFORM set_config('request.jwt.claim.sub', v_admin::text, true);
+  v_failed := false; BEGIN PERFORM public.superadmin_set_bird_price_all(1); EXCEPTION WHEN insufficient_privilege THEN v_failed := true; END;
+  ASSERT v_failed, 'a club admin cannot set the price for all clubs';
+  PERFORM set_config('request.jwt.claim.sub', v_super::text, true);
+  v_failed := false; BEGIN PERFORM public.superadmin_set_bird_price_all(-1); EXCEPTION WHEN invalid_parameter_value THEN v_failed := true; END;
+  ASSERT v_failed, 'a negative price is refused';
+  PERFORM public.superadmin_set_bird_price_all(7.5);
+  ASSERT NOT EXISTS (SELECT 1 FROM public.clubs WHERE bird_price <> 7.5), 'every club now has 7.50 per bird';
+  PERFORM public.superadmin_set_bird_price_all(5);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+END $$;
+
 SELECT 'All database checks passed.' AS result;
