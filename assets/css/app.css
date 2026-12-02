@@ -2230,3 +2230,28 @@ body:is([data-view="clocking"],[data-view="member-clocking"]) .topbar::after{bac
 #club-warning-title .icon{color:#d97706}
 .entry-locked .icon{vertical-align:-2px}
 .telegram-secret code{word-break:break-all;font-size:13px;padding:4px 8px;border-radius:6px;background:#eef3fb}
+/* Members & lofts on phones: tidy cards (login buttons side by side, long emails wrap, the count in the list heading). */
+.member-list-count{display:none;margin-left:6px;vertical-align:2px;font-weight:600}
+@media (max-width:720px){
+  .member-head-count{display:none}
+  .member-list-count{display:inline-block}
+  .member-list-panel{padding:12px;border:0;background:transparent;box-shadow:none}
+  .member-list-panel>.panel-heading{flex-wrap:wrap;padding:14px;border:1px solid var(--line);border-radius:18px;background:#fff}
+  .member-list-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%}
+  .member-list-panel .table-scroll table:not(.bird-table) tr{padding:14px}
+  .member-list-panel .table-scroll table:not(.bird-table) td{min-width:0;overflow-wrap:anywhere}
+  .member-email{display:block;overflow-wrap:anywhere}
+  .member-email-state{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px}
+  .member-email-state .tag{margin-left:0}
+  .member-login-name{display:block;font-weight:600}
+  .member-login-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+  .member-list-panel .table-scroll table:not(.bird-table) td[data-label="Login"] .member-login-actions .text-button{width:100%;margin:0;padding:0 6px;font-size:13px;white-space:normal;line-height:1.2}
+  .member-list-panel .table-scroll table:not(.bird-table) td.row-actions .text-button{flex:1 1 0}
+}
+@media (max-width:340px){.member-login-actions,.member-list-actions{grid-template-columns:1fr}}
+@media (max-width:720px){
+  .member-list-actions .button{padding:0 8px;font-size:13.5px;white-space:nowrap}
+  .member-list-panel .table-scroll table:not(.bird-table) td[data-label="Login"] .member-login-actions .text-button{white-space:nowrap;font-size:12.5px}
+}
+@media (max-width:340px){.member-email{overflow-wrap:normal;word-break:normal}.member-list-panel .table-scroll table:not(.bird-table) td[data-label="Login"] .member-login-actions .text-button{width:100%}}
+@media (max-width:720px){.member-login-actions{width:100%}}
