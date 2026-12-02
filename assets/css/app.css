@@ -2255,3 +2255,11 @@ body:is([data-view="clocking"],[data-view="member-clocking"]) .topbar::after{bac
 }
 @media (max-width:340px){.member-email{overflow-wrap:normal;word-break:normal}.member-list-panel .table-scroll table:not(.bird-table) td[data-label="Login"] .member-login-actions .text-button{width:100%}}
 @media (max-width:720px){.member-login-actions{width:100%}}
+/* Clock history: clock-ins not accepted. */
+.clock-history-list li.is-refused{background:#fff7f7}
+.clock-history-list li.is-refused .ch-n{color:#b42323;background:#fde7e7}
+.clock-history-list .ch-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#7f1d1d}
+.clock-history-list .ch-reason{display:block;color:#b42323;font-size:12px;line-height:1.35}
+.ch-counts{display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.count-pill.is-refused{border-color:#f5c2c2;color:#b42323;background:#fff5f5}
+.ch-note{margin:0 0 4px;color:var(--muted)}
