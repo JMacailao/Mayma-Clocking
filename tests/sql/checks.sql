@@ -960,4 +960,21 @@ DO $$ DECLARE v_user uuid; v_member bigint; v_entry bigint; v_race bigint; v_clu
   UPDATE public.members SET telegram_chat_id = NULL WHERE id = v_member;
 END $$;
 
+-- Member ID given automatically when left blank: the club's highest number plus one, same width.
+DO $$ DECLARE v_club bigint; v_no text; v_no2 text; BEGIN
+  INSERT INTO public.clubs (name) VALUES ('Auto ID club') RETURNING id INTO v_club;
+  INSERT INTO public.members (club_id, member_no, full_name, loft_name, latitude, longitude) VALUES (v_club, NULL, 'First', 'L', 13, 121) RETURNING member_no INTO v_no;
+  ASSERT v_no = '001', 'first member of a club: 001, got ' || v_no;
+  INSERT INTO public.members (club_id, member_no, full_name, loft_name, latitude, longitude) VALUES (v_club, '020', 'Typed', 'L', 13, 121);
+  INSERT INTO public.members (club_id, member_no, full_name, loft_name, latitude, longitude) VALUES (v_club, '  ', 'Blank', 'L', 13, 121) RETURNING member_no INTO v_no;
+  ASSERT v_no = '021', 'next after 020: 021, got ' || v_no;
+  INSERT INTO public.members (club_id, member_no, full_name, loft_name, latitude, longitude) VALUES (v_club, 'M-9', 'Letters', 'L', 13, 121);
+  INSERT INTO public.members (club_id, member_no, full_name, loft_name, latitude, longitude) VALUES (v_club, '', 'Empty', 'L', 13, 121) RETURNING member_no INTO v_no2;
+  ASSERT v_no2 = '022', 'IDs with letters are skipped: 022, got ' || v_no2;
+  UPDATE public.members SET member_no = NULL WHERE club_id = v_club AND full_name = 'Typed' RETURNING member_no INTO v_no;
+  ASSERT v_no = '020', 'clearing the ID when editing keeps it';
+  ASSERT (SELECT member_no FROM public.members WHERE club_id = v_club AND full_name = 'Letters') = 'M-9', 'a typed ID is kept';
+  DELETE FROM public.members WHERE club_id = v_club; DELETE FROM public.credit_ledger WHERE club_id = v_club; DELETE FROM public.clubs WHERE id = v_club;
+END $$;
+
 SELECT 'All database checks passed.' AS result;
