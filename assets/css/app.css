@@ -2263,3 +2263,5 @@ body:is([data-view="clocking"],[data-view="member-clocking"]) .topbar::after{bac
 .ch-counts{display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .count-pill.is-refused{border-color:#f5c2c2;color:#b42323;background:#fff5f5}
 .ch-note{margin:0 0 4px;color:var(--muted)}
+.price-all{flex-wrap:wrap;align-items:flex-end;gap:10px;margin:0 0 14px;padding:12px;border:1px dashed var(--line);border-radius:14px}.price-all .small{width:100%;color:var(--muted)}
+.pay-form[hidden]{display:none}.price-all .field{min-width:220px}

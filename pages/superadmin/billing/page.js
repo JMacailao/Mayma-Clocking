@@ -22,7 +22,8 @@ export async function render(view) {
       <div class="form-actions"><button class="button primary" type="submit">Save</button><button class="button secondary" type="button" data-pay-cancel>Cancel</button></div>
     </form>
     <div class="pay-admin-list" data-pay-list></div></section>
-  <section class="panel"><div class="panel-heading"><h3>Clubs</h3><div class="billing-toolbar"><span class="count-pill" data-club-totals></span><button class="button secondary" type="button" data-bill-export>Export Excel</button></div></div><div data-bill-table></div></section>
+  <section class="panel"><div class="panel-heading"><h3>Clubs</h3><div class="billing-toolbar"><span class="count-pill" data-club-totals></span><button class="button secondary" type="button" data-bill-export>Export Excel</button></div></div><form class="billing-inline price-all" data-price-all><label class="field"><span>Price per bird, all clubs (₱)</span><input type="number" name="price" min="0" max="10000" step="0.01" required placeholder="e.g. 5"></label><button class="button secondary" type="submit">Apply to all clubs</button><small class="small">New entries in every club use this price. You can still change one club's price by opening it.</small></form>
+    <div data-bill-table></div></section>
   <section class="panel narrow" data-push-panel hidden></section>
   <dialog class="billing-dialog" data-club-dialog aria-labelledby="billing-club-title"><section class="panel" data-club-panel></section></dialog>`;
   const table = view.querySelector('[data-bill-table]'), dialog = view.querySelector('[data-club-dialog]'), panel = view.querySelector('[data-club-panel]');
@@ -197,6 +198,16 @@ export async function render(view) {
       try { await printBill({ bill: bills.find(b => String(b.id) === button.dataset.printBill), clubName: club.club_name }); } catch (error) { message(error.message, 'error'); }
     });
   }
+  // One price per bird for every club at once.
+  const priceAll = view.querySelector('[data-price-all]');
+  priceAll.onsubmit = async event => {
+    event.preventDefault();
+    const price = Number(priceAll.elements.price.value);
+    if (!(price >= 0 && price <= 10000)) { message('Enter a price from 0 to 10,000.', 'error'); return; }
+    if (!confirm(`Set the price per bird to ${credits(price)} for all ${clubs.length} clubs?\n\nNew race entries in every club use it. Entries already made keep the credits they used.`)) return;
+    const done = await rpc('superadmin_set_bird_price_all', { p_price: price });
+    if (done !== null) { message(`Price per bird is now ${credits(price)} in every club.`, 'success'); priceAll.reset(); }
+  };
   dialog.addEventListener('close', () => { delete panel.dataset.club; });
   // Notifications on this phone or computer when a club buys credits (push.sql).
   mountPush(view.querySelector('[data-push-panel]'), { what: 'Get a notification on this phone or computer when a club buys credits (and when a club asks for AvilonX on the website).' }).catch(error => console.warn('Notification settings unavailable:', error));

@@ -21,7 +21,7 @@ module.exports = async (page, { open, app, check, BASE, sample, toast }) => {
       {club_id:2,club_name:'Lipa Flyers',balance:3,bird_price:5,pending:0,pending_credits:0,used_this_month:497,bought_this_month:0,is_closed:true,closed_reason:'x',open_warnings:0}];
     F.rpc.superadmin_approve_credits=a=>({id:a.p_id,status:'approved',receipt_no:'AVX-2026-0008'});F.rpc.superadmin_decline_credits=a=>({id:a.p_id,status:'declined'});
     F.rpc.superadmin_adjust_credits=1995;F.rpc.superadmin_billing_warnings=[];F.rpc.billing_bills=[];
-    F.rpc.superadmin_send_warning=null;F.rpc.superadmin_set_club_closed=null;F.rpc.superadmin_set_bird_price=null;`;
+    F.rpc.superadmin_send_warning=null;F.rpc.superadmin_set_club_closed=null;F.rpc.superadmin_set_bird_price=null;F.rpc.superadmin_set_bird_price_all=2;`;
 
   // Super Admin: requests waiting, clubs, approve / decline.
   await open('/repo/pages/superadmin/billing/page.js', sample + data);
@@ -36,6 +36,11 @@ module.exports = async (page, { open, app, check, BASE, sample, toast }) => {
   await page.click('[data-approve="21"]'); await page.waitForTimeout(400);
   check((await rpcs('superadmin_approve_credits'))[0]?.p_id === 21 && /AVX-2026-0008/.test(await toast()), 'Approve: credits added, receipt number shown');
   await page.evaluate(() => { window.FAKE.tables.credit_purchases[0].status = 'pending'; });
+  // One price per bird for all clubs.
+  await page.fill('[data-price-all] [name=price]', '6');
+  page.once('dialog', d => d.accept());
+  await page.click('[data-price-all] [type=submit]'); await page.waitForTimeout(300);
+  check((await rpcs('superadmin_set_bird_price_all'))[0]?.p_price === 6 && /6 credits in every club/.test(await toast()), 'Apply to all clubs sets one price for every club');
   // One club: add credits, price, warning, close.
   await page.click('[data-open-club="1"]'); await page.waitForTimeout(300);
   check(/Credits left: 1,495/.test(await page.locator('[data-club-panel]').innerText()), 'club: credits left');
