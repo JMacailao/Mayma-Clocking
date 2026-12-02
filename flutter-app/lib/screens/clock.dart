@@ -61,7 +61,7 @@ class _ClockScreenState extends State<ClockScreen> {
   }
 
   Future<void> _scanCode() async {
-    final value = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => const _ScannerPage()));
+    final value = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => const ScannerPage()));
     if (value != null && value.isNotEmpty) {
       _code.text = value;
       await _sendSticker();
@@ -196,14 +196,14 @@ class _ClockScreenState extends State<ClockScreen> {
 }
 
 /// Full-screen camera that returns the first barcode or QR code it sees.
-class _ScannerPage extends StatefulWidget {
-  const _ScannerPage();
+class ScannerPage extends StatefulWidget {
+  const ScannerPage({super.key});
 
   @override
-  State<_ScannerPage> createState() => _ScannerPageState();
+  State<ScannerPage> createState() => ScannerPageState();
 }
 
-class _ScannerPageState extends State<_ScannerPage> {
+class ScannerPageState extends State<ScannerPage> {
   bool _done = false;
 
   @override
@@ -260,11 +260,11 @@ Future<void> showReceipt(BuildContext context, Map<String, dynamic> d) => showDi
     );
 
 /// "Ready to Scan": the phone's NFC reads each tag and clocks the bird.
-Future<void> showScanSheet(BuildContext context, {int? raceId}) => showModalBottomSheet(
+Future<void> showScanSheet(BuildContext context, {int? raceId, Future<Map<String, dynamic>> Function(String uid, int? raceId)? clock}) => showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => ScanSheet(raceId: raceId),
+      builder: (_) => ScanSheet(raceId: raceId, clock: clock),
     );
 
 enum ScanState { ready, done, error }

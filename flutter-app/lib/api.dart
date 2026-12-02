@@ -32,6 +32,12 @@ class Profile {
   final int? clubId;
   final String username;
   bool get isMember => role == 'member';
+  bool get isAdmin => role == 'admin';
+  bool get isStaff => role == 'staff';
+  /// Club administrator or staff: the club screens.
+  bool get isClubTeam => isAdmin || isStaff;
+  /// The Super Admin works only on the website.
+  bool get isSuperAdmin => role == 'superadmin';
 
   static Profile fromRow(Map<String, dynamic> row) => Profile(
         id: row['id'] as String,
@@ -137,6 +143,32 @@ class Api {
   /// (sticker-log.sql, nfc-log.sql).
   static Future<List<Map<String, dynamic>>> stickerLog() async => List<Map<String, dynamic>>.from(
       await db.from('member_sticker_log').select('*').order('created_at', ascending: false).limit(500));
+
+  // ---- Club (administrator and staff) ---------------------------------------------
+  /// Closed by the Super Admin: {is_closed, closed_reason, club_name}.
+  static Future<Map<String, dynamic>> clubAccountStatus() async {
+    try {
+      final data = await db.rpc('club_account_status');
+      return data is Map ? Map<String, dynamic>.from(data) : {'is_closed': false};
+    } catch (_) {
+      return {'is_closed': false};
+    }
+  }
+
+  /// The club's entries in the given races (the database shows only this club's).
+  static Future<List<Map<String, dynamic>>> raceEntries(List<int> raceIds) async => raceIds.isEmpty
+      ? []
+      : List<Map<String, dynamic>>.from(await db
+          .from('race_entries')
+          .select('id,race_id,member_id,pigeon_ring,barcode,nfc_tag,distance_m,remarks')
+          .inFilter('race_id', raceIds));
+
+  static Future<List<Map<String, dynamic>>> clubMembers() async =>
+      List<Map<String, dynamic>>.from(await db.from('members').select('id,member_no,full_name,loft_name,phone').order('full_name'));
+
+  /// Clock a pigeon for a member (admin_record_clock): server time, provisional.
+  static Future<Map<String, dynamic>> adminRecordClock(int entryId) async =>
+      Map<String, dynamic>.from(await db.rpc('admin_record_clock', params: {'p_entry_id': entryId}) as Map);
 
   // ---- Public results ----------------------------------------------------------------
   static Future<List<Map<String, dynamic>>> resultClubs() async =>

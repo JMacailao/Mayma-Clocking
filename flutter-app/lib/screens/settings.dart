@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../api.dart';
 import '../config.dart';
 import '../theme.dart';
+import '../widgets/biometric_switch.dart';
 import '../widgets/common.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -70,7 +71,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
             SectionCard(
               title: 'Account',
               icon: Icons.person_outline,
-              child: Text('Signed in as ${widget.profile.username}', style: const TextStyle(fontWeight: FontWeight.w700)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text('Signed in as ${widget.profile.username}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                BiometricSwitch(username: widget.profile.username),
+              ]),
             ),
             const SizedBox(height: 12),
             SectionCard(title: 'My clubs', icon: Icons.groups_outlined, child: _myClubs()),

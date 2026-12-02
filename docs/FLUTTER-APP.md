@@ -1,8 +1,16 @@
 # AvilonX Android app (Flutter)
 
-The AvilonX Android app is a native Flutter app in [`flutter-app/`](../flutter-app). It is for
-**members**. Club administrators, staff and the Super Admin keep using www.avilonx.site; when
-they sign in, the app shows them a button that opens the website.
+The AvilonX Android app is a native Flutter app in [`flutter-app/`](../flutter-app). One app for
+**members**, **club administrators** and **staff**: after sign-in it shows the screens for the
+account's role. The **Super Admin works only on the website**. When the Super Admin signs in to
+the app, the app signs them out at once, before it loads any data, and shows a button that opens
+www.avilonx.site.
+
+Members, admins and staff can turn on **Sign in with fingerprint or face**. They are offered it
+after a normal sign-in, or can use the switch in Settings or More. The username and password
+are kept in the phone's encrypted storage (Android Keystore) and opened only after the
+fingerprint or face matches. If the password is changed, fingerprint sign-in turns itself off
+until it is turned on again.
 
 The app uses the same accounts, data and database rules as the website. Everything goes
 through the AvilonX Supabase project, through the same tables and functions (RPCs), so no
@@ -21,6 +29,16 @@ SQL is needed for the app.
 | Settings | My clubs On / Off, change password, open the website, sign out. |
 
 Times are shown in Philippine time (UTC+8), the same as the website.
+
+## Club screens (administrators and staff)
+
+| Screen | What it does |
+| --- | --- |
+| Race day | Pick an open race. Shows the release and flying time, birds clocked of entered, and the live arrivals, fastest first, refreshing every 20 seconds. |
+| Clocking | Clock a pigeon for a member (`admin_record_clock`, server time, provisional). Use **NFC** with the Ready to Scan sheet, or type or scan the **sticker** or **ring** number. |
+| More | Race results, fingerprint sign-in, open the website (entries, imports, printing, billing, settings), sign out. |
+
+A closed club account shows the lock screen, as on the website. Members can still clock.
 
 ## Folder layout
 

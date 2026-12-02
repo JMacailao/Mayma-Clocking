@@ -59,3 +59,8 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+// AppCompat theme for the fingerprint / face dialog (local_auth) on older Android.
+dependencies {
+    implementation("androidx.appcompat:appcompat:1.7.1")
+}
