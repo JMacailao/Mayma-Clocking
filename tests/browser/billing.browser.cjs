@@ -25,10 +25,17 @@ module.exports = async (page, { open, app, check, BASE, sample, toast }) => {
 
   // Super Admin: requests waiting, clubs, approve / decline.
   await open('/repo/pages/superadmin/billing/page.js', sample + data);
+  // Tabs: Clubs first, with the totals; Requests shows how many are waiting.
+  check(await page.locator('[data-billing-tab=clubs]').getAttribute('aria-selected') === 'true' && await page.locator('[data-billing-pane=requests]').isHidden(), 'opens on the Clubs tab');
+  check(await page.locator('[data-stat-bought]').innerText() === '1,000' && await page.locator('[data-stat-used]').innerText() === '502' && await page.locator('[data-stat-left]').innerText() === '1,498', 'Credits bought, used and left');
+  check(await page.locator('[data-requests-badge]').innerText() === '1', 'Requests tab shows 1 waiting');
+  await page.click('[data-billing-tab=requests]');
   const waiting = await page.locator('[data-requests]').innerText();
   check(/JMB Club/.test(waiting) && /5,000 credits/.test(waiting) && /₱5,000\.00/.test(waiting) && /GC-5000/.test(waiting) && (await page.locator('[data-requests] [data-approve]').count()) === 1, `requests waiting: club, credits, amount, reference (${waiting.replace(/\s+/g, ' ')})`);
+  await page.click('[data-billing-tab=clubs]');
   const clubsText = (await page.locator('.billing-table tbody').innerText()).replace(/\s+/g, ' ');
   check(/JMB Club 1,495/.test(clubsText) && /1 waiting/.test(clubsText) && /Lipa Flyers 3/.test(clubsText) && /No credits/.test(clubsText) && /Closed/.test(clubsText), `clubs: balance and status (${clubsText})`);
+  await page.click('[data-billing-tab=requests]');
   await page.click('[data-view-receipt="21"]'); await page.waitForTimeout(300);
   check(await page.locator('dialog.credit-receipt-dialog img').count() === 1 && await page.evaluate(() => window.__opened) === 0, 'the receipt photo opens in a pop-up, not a new tab');
   await page.click('dialog.credit-receipt-dialog button'); await page.waitForTimeout(100);
@@ -37,6 +44,7 @@ module.exports = async (page, { open, app, check, BASE, sample, toast }) => {
   check((await rpcs('superadmin_approve_credits'))[0]?.p_id === 21 && /AVX-2026-0008/.test(await toast()), 'Approve: credits added, receipt number shown');
   await page.evaluate(() => { window.FAKE.tables.credit_purchases[0].status = 'pending'; });
   // One price per bird for all clubs.
+  await page.click('[data-billing-tab=clubs]');
   await page.fill('[data-price-all] [name=price]', '6');
   page.once('dialog', d => d.accept());
   await page.click('[data-price-all] [type=submit]'); await page.waitForTimeout(300);
@@ -61,12 +69,14 @@ module.exports = async (page, { open, app, check, BASE, sample, toast }) => {
   check(/OFFICIAL RECEIPT/.test(printed) && /AVX-2026-0007/.test(printed) && /1,000/.test(printed) && /PAID/.test(printed) && await page.evaluate(() => window.__opened) === 0, 'approved request prints its receipt (no new tab)');
   await page.click('[data-close-club]');
   page.once('dialog', d => d.accept('Wrong reference'));
+  await page.click('[data-billing-tab=requests]');
   await page.click('[data-decline="21"]'); await page.waitForTimeout(300);
   check(JSON.stringify((await rpcs('superadmin_decline_credits'))[0]) === JSON.stringify({ p_id: 21, p_reason: 'Wrong reference' }), 'Decline with a reason');
 
   // Super Admin: payment details for clubs (GCash / bank, QR image).
   await open('/repo/pages/superadmin/billing/page.js', sample + data + `F.tables.payment_methods=[];`);
   check(/No payment details yet/.test(await page.locator('[data-pay-list]').innerText()), 'no payment details yet');
+  await page.click('[data-billing-tab=payment]');
   await page.click('[data-pay-add]');
   await page.fill('[data-pay-form] [name=label]', 'GCash'); await page.fill('[data-pay-form] [name=account_name]', 'AvilonX Admin'); await page.fill('[data-pay-form] [name=account_number]', '0917 123 4567');
   await page.locator('[data-pay-form] [name=qr]').setInputFiles({ name: 'gcash.png', mimeType: 'image/png', buffer: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]) });

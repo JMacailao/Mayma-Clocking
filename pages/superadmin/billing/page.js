@@ -8,8 +8,23 @@ import { money, credits, requestTag, ledgerTable, printCreditReceipt, RECEIPT_BU
 
 export async function render(view) {
   let clubs = [], requests = [];
-  view.innerHTML = `<div class="split-heading"><div><h2>Billing</h2><p>Prepaid credits: 1 credit = ₱1. Clubs buy credits; you approve them after checking the payment. Each bird entered uses the club's price in credits. Non-refundable; practice races are free.</p></div></div>
-  <section class="panel" data-requests-panel><div class="panel-heading"><h3>Credit requests waiting</h3><span class="count-pill" data-requests-count></span></div><div data-requests></div></section>
+  view.innerHTML = `<div class="split-heading"><div><h2>Billing</h2><p>Manage club credits, payments, and billing settings. 1 credit = ₱1; each bird entered uses the club's price per bird. Non-refundable; practice races are free.</p></div></div>
+  <div class="billing-tabs" role="tablist" aria-label="Billing">
+    <button type="button" role="tab" data-billing-tab="clubs" aria-selected="true">Clubs</button>
+    <button type="button" role="tab" data-billing-tab="requests" aria-selected="false">Requests <span class="tab-badge" data-requests-badge hidden></span></button>
+    <button type="button" role="tab" data-billing-tab="payment" aria-selected="false">Payment details</button>
+    <button type="button" role="tab" data-billing-tab="notifications" aria-selected="false">Notifications</button>
+  </div>
+  <div data-billing-pane="clubs" role="tabpanel">
+    <div class="billing-stats"><article class="billing-stat"><span>Credits bought</span><strong data-stat-bought>—</strong><small>This month</small></article><article class="billing-stat"><span>Credits used</span><strong data-stat-used>—</strong><small>This month</small></article><article class="billing-stat"><span>Credits left</span><strong data-stat-left>—</strong><small>All clubs now</small></article></div>
+    <section class="panel"><div class="panel-heading"><h3>Club accounts</h3><button class="text-button billing-export" type="button" data-bill-export><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Export Excel</button></div>
+    <form class="billing-inline price-all" data-price-all><label class="field"><span>Price per bird, all clubs (₱)</span><input type="number" name="price" min="0" max="10000" step="0.01" required placeholder="e.g. 5"></label><button class="button secondary" type="submit">Apply to all clubs</button><small class="small">New entries in every club use this price. You can still change one club's price by opening it.</small></form>
+    <div data-bill-table></div></section>
+  </div>
+  <div data-billing-pane="requests" role="tabpanel" hidden>
+  <section class="panel" data-requests-panel><div class="panel-heading"><h3>Credit requests</h3><span class="count-pill" data-requests-count></span></div><div data-requests></div></section>
+  </div>
+  <div data-billing-pane="payment" role="tabpanel" hidden>
   <section class="panel" data-pay-panel><div class="panel-heading"><div><h3>Payment details for clubs</h3><p class="small">Clubs see these on Billing → Buy credits: scan the QR or send to the number.</p></div><button class="button secondary" type="button" data-pay-add>＋ Add payment details</button></div>
     <form class="form-grid pay-form" data-pay-form hidden>
       <label class="field"><span>Name</span><input name="label" maxlength="60" required list="pay-labels" placeholder="e.g. GCash, Maya, BDO"><datalist id="pay-labels"><option>GCash</option><option>Maya</option><option>BDO</option><option>BPI</option><option>Metrobank</option><option>Landbank</option><option>Security Bank</option><option>UnionBank</option></datalist></label>
@@ -22,9 +37,10 @@ export async function render(view) {
       <div class="form-actions"><button class="button primary" type="submit">Save</button><button class="button secondary" type="button" data-pay-cancel>Cancel</button></div>
     </form>
     <div class="pay-admin-list" data-pay-list></div></section>
-  <section class="panel"><div class="panel-heading"><h3>Clubs</h3><div class="billing-toolbar"><span class="count-pill" data-club-totals></span><button class="button secondary" type="button" data-bill-export>Export Excel</button></div></div><form class="billing-inline price-all" data-price-all><label class="field"><span>Price per bird, all clubs (₱)</span><input type="number" name="price" min="0" max="10000" step="0.01" required placeholder="e.g. 5"></label><button class="button secondary" type="submit">Apply to all clubs</button><small class="small">New entries in every club use this price. You can still change one club's price by opening it.</small></form>
-    <div data-bill-table></div></section>
+  </div>
+  <div data-billing-pane="notifications" role="tabpanel" hidden>
   <section class="panel narrow" data-push-panel hidden></section>
+  </div>
   <dialog class="billing-dialog" data-club-dialog aria-labelledby="billing-club-title"><section class="panel" data-club-panel></section></dialog>`;
   const table = view.querySelector('[data-bill-table]'), dialog = view.querySelector('[data-club-dialog]'), panel = view.querySelector('[data-club-panel]');
   const clubName = id => clubs.find(c => Number(c.club_id) === Number(id))?.club_name || `Club ${id}`;
@@ -101,6 +117,7 @@ export async function render(view) {
   const drawRequests = () => {
     const waiting = requests.filter(r => r.status === 'pending');
     view.querySelector('[data-requests-count]').textContent = `${waiting.length} waiting`;
+    const badge = view.querySelector('[data-requests-badge]'); badge.hidden = !waiting.length; badge.textContent = String(waiting.length);
     view.querySelector('[data-requests]').innerHTML = waiting.length ? `<ul class="billing-bills credit-requests">${waiting.map(r => `<li data-request="${r.id}"><div><strong>${escapeHTML(clubName(r.club_id))}</strong> · ${escapeHTML(credits(r.credits))} · <strong>${money(r.amount)}</strong><br>
       <span class="small">Sent ${escapeHTML(formatDate(r.requested_at))} · ${escapeHTML(r.pay_method)}${r.pay_reference ? ` · Ref. <strong>${escapeHTML(r.pay_reference)}</strong>` : ''}${r.pay_note ? ` · ${escapeHTML(r.pay_note)}` : ''}</span></div>
       <div class="billing-bill-actions">${r.receipt_path ? `<button class="button secondary" type="button" data-view-receipt="${r.id}">View receipt</button>` : ''}<button class="button primary" type="button" data-approve="${r.id}">Approve</button><button class="text-button danger-text" type="button" data-decline="${r.id}">Decline</button></div></li>`).join('')}</ul>`
@@ -123,14 +140,13 @@ export async function render(view) {
   };
   const draw = () => {
     const balance = clubs.reduce((n, c) => n + Number(c.balance), 0), used = clubs.reduce((n, c) => n + Number(c.used_this_month), 0), bought = clubs.reduce((n, c) => n + Number(c.bought_this_month), 0);
-    view.querySelector('[data-club-totals]').textContent = `This month: ${credits(bought)} bought · ${credits(used)} used · ${credits(balance)} left in all clubs`;
-    table.innerHTML = `<div class="table-scroll"><table class="billing-table"><thead><tr><th>Club</th><th>Credits left</th><th>Price per bird</th><th>Used this month</th><th>Bought this month</th><th>Status</th></tr></thead><tbody>${clubs.length ? clubs.map(c => `<tr>
+    const fmt = n => Number(n).toLocaleString('en-PH', { maximumFractionDigits: 2 });
+    view.querySelector('[data-stat-bought]').textContent = fmt(bought); view.querySelector('[data-stat-used]').textContent = fmt(used); view.querySelector('[data-stat-left]').textContent = fmt(balance);
+    table.innerHTML = `<div class="table-scroll"><table class="billing-table"><thead><tr><th>Club</th><th>Credits left</th><th>Price/bird</th><th>Status</th></tr></thead><tbody>${clubs.length ? clubs.map(c => `<tr>
       <td data-label="Club"><button class="race-point-open" type="button" data-open-club="${escapeHTML(c.club_id)}">${escapeHTML(c.club_name)}</button></td>
-      <td data-label="Credits left"><strong>${Number(c.balance).toLocaleString('en-PH', { maximumFractionDigits: 2 })}</strong></td>
-      <td data-label="Price per bird">${escapeHTML(credits(c.bird_price))}</td>
-      <td data-label="Used this month">${Number(c.used_this_month).toLocaleString('en-PH')}</td>
-      <td data-label="Bought this month">${Number(c.bought_this_month).toLocaleString('en-PH')}</td>
-      <td data-label="Status">${statusHtml(c)}</td></tr>`).join('') : '<tr><td colspan="6" class="empty-cell">No clubs yet.</td></tr>'}</tbody></table></div>`;
+      <td data-label="Credits left">${fmt(c.balance)}</td>
+      <td data-label="Price/bird">${money(c.bird_price).replace(/\.00$/, '')}</td>
+      <td data-label="Status">${statusHtml(c)}</td></tr>`).join('') : '<tr><td colspan="4" class="empty-cell">No clubs yet.</td></tr>'}</tbody></table></div>`;
     table.querySelectorAll('[data-open-club]').forEach(button => button.onclick = () => openClub(Number(button.dataset.openClub)));
   };
   async function load() {
@@ -198,6 +214,15 @@ export async function render(view) {
       try { await printBill({ bill: bills.find(b => String(b.id) === button.dataset.printBill), clubName: club.club_name }); } catch (error) { message(error.message, 'error'); }
     });
   }
+  // Tabs: Clubs, Requests, Payment details, Notifications (remembered for this visit).
+  const tabs = [...view.querySelectorAll('[data-billing-tab]')];
+  const showTab = name => {
+    tabs.forEach(tab => tab.setAttribute('aria-selected', String(tab.dataset.billingTab === name)));
+    view.querySelectorAll('[data-billing-pane]').forEach(pane => { pane.hidden = pane.dataset.billingPane !== name; });
+    try { sessionStorage.setItem('avilonx.billingTab', name); } catch { /* storage unavailable */ }
+  };
+  tabs.forEach(tab => tab.onclick = () => showTab(tab.dataset.billingTab));
+  try { const saved = sessionStorage.getItem('avilonx.billingTab'); if (tabs.some(tab => tab.dataset.billingTab === saved)) showTab(saved); } catch { /* storage unavailable */ }
   // One price per bird for every club at once.
   const priceAll = view.querySelector('[data-price-all]');
   priceAll.onsubmit = async event => {
