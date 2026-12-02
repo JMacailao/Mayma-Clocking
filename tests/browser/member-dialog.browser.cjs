@@ -7,6 +7,8 @@ module.exports = async (page, { open, check, sample }) => {
   await page.click('[data-add-member]');
   check(await dialog.isVisible() && await dialog.evaluate(d => d.matches(':modal')) && await page.locator('#member-dialog-title').innerText() === 'Add a member', 'Add member opens the pop-up');
   check(await page.evaluate(() => document.activeElement?.name) === 'member_no', 'Member ID is ready to type');
+  check((await page.locator('#record-form [name=first_name], #record-form [name=middle_name], #record-form [name=last_name]').count()) === 0, 'no First, Middle or Last name fields');
+  check(!(await page.locator('#record-form [name=member_no]').evaluate(i => i.required)) && /blank/i.test(await page.locator('#record-form [name=member_no]').getAttribute('placeholder')), 'Member ID can be left blank');
   await page.keyboard.press('Escape');
   check(!(await dialog.isVisible()), 'Esc closes it');
   await page.locator('[data-edit]').first().click();
