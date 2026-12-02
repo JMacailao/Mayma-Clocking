@@ -67,4 +67,15 @@ module.exports = async (page, { open, check, OUT }) => {
   const history = await page.evaluate(() => [...document.querySelectorAll('.clock-history-race')].map(d => ({ race: d.querySelector('summary span').textContent, items: [...d.querySelectorAll('.clock-history-list li')].map(li => li.querySelector('.ch-who strong').textContent + ' ' + li.querySelector('.ch-time strong').textContent) })));
   const derby = history.find(h => h.race === 'Batangas Derby');
   check(derby?.items.length === 2 && /^BLUE LOFT 11:00:00/.test(derby.items[0]) && /^RED LOFT 11:05:00/.test(derby.items[1]), `clock history per race in order (${JSON.stringify(history)})`);
+  // Codes not accepted: in the race, in time order, with the date, loft, code and reason; others in "Not accepted".
+  await page.evaluate(() => { window.FAKE.rpc.public_refused_clocks = [
+    { attempt_at: '2026-11-22T03:02:00Z', loft_name: 'Blue Loft', method: 'sticker', code: '1234', reason: 'This code does not match a sticker registered to you in any race.', race_name: null },
+    { attempt_at: '2026-11-22T03:03:00Z', loft_name: 'Red Loft', method: 'telegram', code: 'X9', reason: 'Batangas Derby has not been released yet.', race_name: 'Batangas Derby' },
+    { attempt_at: '2026-11-22T03:04:00Z', loft_name: 'Red Loft', method: 'nfc', code: '04A2B3C4', reason: 'The RFID tag expired.', race_name: 'Batangas Derby' }]; });
+  await page.click('[data-public-results-form] [type=submit]'); await page.waitForTimeout(400);
+  const withRefused = await page.evaluate(() => [...document.querySelectorAll('.clock-history-race')].map(d => ({ race: d.querySelector('summary span').textContent, items: [...d.querySelectorAll('.clock-history-list li')].map(li => (li.classList.contains('is-refused') ? 'NO ' : 'OK ') + li.innerText.replace(/\s+/g, ' ')) })));
+  const derby2 = withRefused.find(h => h.race === 'Batangas Derby'), loose = withRefused.find(h => h.race === 'Not accepted');
+  check(derby2?.items.length === 4 && /^OK 1\s?11:00:00/.test(derby2.items[0]) && /^NO 11:03:00/.test(derby2.items[1]) && /Code X9 · Telegram/.test(derby2.items[1]) && /not been released/.test(derby2.items[1]) && /Tag 04:A2:B3:C4/.test(derby2.items[2]) && /^OK 2\s?11:05:00/.test(derby2.items[3]), `refused codes inside the race, in time order (${JSON.stringify(derby2)})`);
+  check(loose?.items.length === 1 && /11:02:00/.test(loose.items[0]) && /Nov 22, 2026/.test(loose.items[0]) && /BLUE LOFT/.test(loose.items[0]) && /Code 1234/.test(loose.items[0]) && /does not match a sticker/.test(loose.items[0]) && /Not accepted/.test(loose.items[0]), `a code that matched no race: its own section (${JSON.stringify(loose)})`);
+  check(/2 not accepted/.test(await page.locator('.clock-history-race summary').first().innerText()), 'the race shows how many were not accepted');
 };

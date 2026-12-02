@@ -977,4 +977,21 @@ DO $$ DECLARE v_club bigint; v_no text; v_no2 text; BEGIN
   DELETE FROM public.members WHERE club_id = v_club; DELETE FROM public.credit_ledger WHERE club_id = v_club; DELETE FROM public.clubs WHERE id = v_club;
 END $$;
 
+-- Public Clock history: refused clock-ins for a club and date, without the tries counter; anyone can read.
+DO $$ DECLARE v_club bigint; v_member bigint; v_user uuid; n int; r record; BEGIN
+  SELECT m.club_id, m.id INTO v_club, v_member FROM public.members m WHERE m.member_no = '161' LIMIT 1;
+  INSERT INTO auth.users (email) VALUES ('refused-log@users.mayma.invalid') RETURNING id INTO v_user;
+  INSERT INTO public.member_sticker_log (user_id, member_id, club_id, method, code, status, message, created_at) VALUES
+    (v_user, v_member, v_club, 'sticker', '1234', 'rejected', 'This code does not match a sticker registered to you in any race. 9 tries left.', now()),
+    (v_user, v_member, v_club, 'sticker', 'OK1', 'accepted', 'Clocked.', now()),
+    (v_user, v_member, v_club, 'sticker', 'OLD', 'rejected', 'Old.', now() - interval '3 days');
+  SET LOCAL ROLE anon;
+  SELECT count(*) INTO n FROM public.public_refused_clocks(v_club, (now() AT TIME ZONE 'Asia/Manila')::date);
+  SELECT * INTO r FROM public.public_refused_clocks(v_club, (now() AT TIME ZONE 'Asia/Manila')::date) WHERE code = '1234';
+  RESET ROLE;
+  ASSERT n >= 1 AND r.code = '1234' AND r.reason = 'This code does not match a sticker registered to you in any race.' AND r.loft_name IS NOT NULL AND r.attempt_at IS NOT NULL, 'refused code with its time, loft and reason: ' || coalesce(r.reason, 'none');
+  ASSERT NOT EXISTS (SELECT 1 FROM public.public_refused_clocks(v_club, (now() AT TIME ZONE 'Asia/Manila')::date) WHERE code IN ('OK1', 'OLD')), 'only refused codes of that day';
+  DELETE FROM public.member_sticker_log WHERE user_id = v_user;
+END $$;
+
 SELECT 'All database checks passed.' AS result;
