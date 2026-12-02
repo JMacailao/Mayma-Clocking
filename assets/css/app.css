@@ -2288,3 +2288,4 @@ body:is([data-view="clocking"],[data-view="member-clocking"]) .topbar::after{bac
 }
 .billing-tabs [role=tab][aria-selected=true],.page-view .billing-tabs [role=tab][aria-selected=true]{background:#0a5bd3;color:#fff}
 .billing-tabs [role=tab]{min-height:var(--target)}@media (max-width:720px){.billing-tabs [role=tab]{min-height:44px}}
+[data-tab-pane][hidden]{display:none}
