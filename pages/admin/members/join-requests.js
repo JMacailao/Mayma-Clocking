@@ -4,6 +4,15 @@
 import { supabase, escapeHTML, message, authError, formatDate } from '../../../assets/js/shared.js';
 import { dmsText } from '../../../assets/js/my-coordinates.js';
 
+// The member's name or loft name is already used in this club: maybe the same
+// person added by hand, or another member's loft. Shown before approving.
+const who = list => list.map(m => `${m.full_name || '—'} (ID ${m.member_no}${m.loft_name ? `, ${m.loft_name}` : ''})`).join('; ');
+export function sameText(r) {
+  const name = r.same_name || [], loft = r.same_loft_name || [];
+  if (!name.length && !loft.length) return '<span class="small join-clear">Name and loft name are new to your club.</span>';
+  return `<span class="join-same" role="note">${name.length ? `<span><strong>Name already in your club:</strong> ${escapeHTML(who(name))}</span>` : ''}${loft.length ? `<span><strong>Loft name already in your club:</strong> ${escapeHTML(who(loft))}</span>` : ''}</span>`;
+}
+
 export async function mountJoinRequests(panel, { onApproved = () => {}, onCount = () => {} } = {}) {
   if (!panel) return;
   const { data, error } = await supabase.rpc('admin_join_requests');
@@ -22,7 +31,7 @@ export async function mountJoinRequests(panel, { onApproved = () => {}, onCount 
       <label class="join-pick"><input type="checkbox" data-join-pick="${r.id}" aria-label="Select ${escapeHTML(r.full_name || r.loft_name)}"></label>
       <div class="join-who"><strong>${escapeHTML(r.full_name || '—')}</strong><span class="small">Loft: ${escapeHTML(r.loft_name)}${r.phone ? ` · ${escapeHTML(r.phone)}` : ''}</span>
         <span class="small">Member of: ${escapeHTML(r.clubs || '—')} · asked ${escapeHTML(formatDate(r.created_at))}</span>
-        <span class="small join-loft">${r.same_loft === false ? '<strong>Different loft:</strong> ' : 'Same loft as in their first club: '}${r.latitude != null ? `<a href="https://www.google.com/maps?q=${Number(r.latitude)},${Number(r.longitude)}" target="_blank" rel="noopener">${escapeHTML(dmsText(r.latitude, 'latitude'))} ${escapeHTML(dmsText(r.longitude, 'longitude'))}</a>` : '—'}</span>${r.message ? `<span class="small join-msg">“${escapeHTML(r.message)}”</span>` : ''}</div>
+        <span class="small join-loft">${r.same_loft === false ? '<strong>Different loft:</strong> ' : 'Same loft as in their first club: '}${r.latitude != null ? `<a href="https://www.google.com/maps?q=${Number(r.latitude)},${Number(r.longitude)}" target="_blank" rel="noopener">${escapeHTML(dmsText(r.latitude, 'latitude'))} ${escapeHTML(dmsText(r.longitude, 'longitude'))}</a>` : '—'}</span>${r.message ? `<span class="small join-msg">“${escapeHTML(r.message)}”</span>` : ''}${sameText(r)}</div>
       <label class="field join-no"><span>Member ID</span><input data-join-no="${r.id}" maxlength="40" value="${next++}"></label>
       <div class="join-actions"><button class="text-button" type="button" data-join-one="${r.id}">Approve</button><button class="text-button danger-text" type="button" data-join-no-one="${r.id}">Decline</button></div></li>`).join('')}</ul>`;
   const picks = [...panel.querySelectorAll('[data-join-pick]')], all = panel.querySelector('[data-join-all]');
