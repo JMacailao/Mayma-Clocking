@@ -690,6 +690,13 @@ DO $$ DECLARE v_member uuid; v_adminb uuid; v_clubb bigint; v_clubc bigint; v_ad
   PERFORM set_config('request.jwt.claim.sub', v_adminb::text, true);
   v_req := public.admin_join_requests();
   ASSERT jsonb_array_length(v_req->'requests') = 1 AND (v_req->>'next_member_no')::int = 101, 'admin sees the request and the next Member ID: ' || v_req::text;
+  ASSERT v_req->'requests'->0->'same_name' = '[]'::jsonb AND v_req->'requests'->0->'same_loft_name' = '[]'::jsonb, 'no name or loft name in Club B yet';
+  INSERT INTO public.members (member_no, full_name, loft_name, latitude, longitude, club_id)
+    SELECT '99', '  ' || upper(m.full_name) || ' ', 'sky   LOFT b', 13, 121, v_clubb FROM public.members m WHERE m.member_no = '161' AND m.club_id <> v_clubb;
+  v_req := public.admin_join_requests();
+  ASSERT v_req->'requests'->0->'same_name'->0->>'member_no' = '99' AND v_req->'requests'->0->'same_loft_name'->0->>'member_no' = '99',
+    'the name and the loft name already in the club are shown (any case and spacing): ' || v_req::text;
+  DELETE FROM public.members WHERE club_id = v_clubb AND member_no = '99';
   SELECT array_agg((r->>'id')::bigint) INTO v_ids FROM jsonb_array_elements(v_req->'requests') r;
   v_failed := false; BEGIN PERFORM public.admin_decide_join_requests(v_ids, true, ARRAY['100']); EXCEPTION WHEN unique_violation THEN v_failed := true; END;
   ASSERT v_failed, 'a used Member ID is refused';

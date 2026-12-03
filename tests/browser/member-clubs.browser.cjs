@@ -34,7 +34,7 @@ module.exports = async (page, { open, check, sample, toast }) => {
 
   // Club admin: Join requests.
   await open('/repo/pages/admin/members/page.js', sample + `F.tables.members.forEach(m=>{m.latitude=14;m.longitude=121;});
-    F.rpc.admin_join_requests={next_member_no:51,requests:[{id:11,loft_name:'Hill Loft',full_name:'Ben Reyes',phone:'0917',clubs:'Lipa Flyers',created_at:'2026-11-28T01:00:00Z',same_loft:false,latitude:13.9411,longitude:121.1631},{id:12,loft_name:'Sky Loft',full_name:'Carla Cruz',phone:null,clubs:'Quezon Racers',created_at:'2026-11-28T02:00:00Z',message:'Hello'},{id:13,loft_name:'Sun Loft',full_name:'Dan Lim',clubs:'Lipa Flyers',created_at:'2026-11-28T03:00:00Z'}]};
+    F.rpc.admin_join_requests={next_member_no:51,requests:[{id:11,loft_name:'Hill Loft',full_name:'Ben Reyes',phone:'0917',clubs:'Lipa Flyers',created_at:'2026-11-28T01:00:00Z',same_loft:false,latitude:13.9411,longitude:121.1631,same_name:[{member_no:'7',full_name:'Ben Reyes',loft_name:'Old Loft'}],same_loft_name:[{member_no:'9',full_name:'Ana Diaz',loft_name:'Hill Loft'}]},{id:12,loft_name:'Sky Loft',full_name:'Carla Cruz',phone:null,clubs:'Quezon Racers',created_at:'2026-11-28T02:00:00Z',message:'Hello'},{id:13,loft_name:'Sun Loft',full_name:'Dan Lim',clubs:'Lipa Flyers',created_at:'2026-11-28T03:00:00Z'}]};
     F.rpc.admin_decide_join_requests=a=>({done:a.p_ids.length});`);
   await page.waitForFunction(() => document.querySelector('[data-requests-badge]')?.textContent === '3', null, { timeout: 5000 }).catch(() => {});
   check(await page.locator('[data-requests-badge]').innerText() === '3' && !(await page.locator('[data-member-pane="list"]').isHidden()), 'Members tab first; Member requests tab shows 3');
@@ -42,6 +42,8 @@ module.exports = async (page, { open, check, sample, toast }) => {
   check(await page.locator('[data-member-pane="list"]').isHidden() && await page.locator('[data-join-requests]').isVisible(), 'Member requests tab opens the requests');
   check(await page.locator('.join-list > li').count() === 3 && JSON.stringify(await page.locator('[data-join-no]').evaluateAll(l => l.map(i => i.value))) === '["51","52","53"]', 'requests listed with the next Member IDs');
   check(/Different loft:.*N 13°56'27\.96/.test(await page.locator('[data-join-row="11"]').innerText()), 'admin sees the different loft location');
+  check(/Name already in your club: Ben Reyes \(ID 7, Old Loft\)/.test(await page.locator('[data-join-row="11"] .join-same').innerText()) && /Loft name already in your club: Ana Diaz \(ID 9, Hill Loft\)/.test(await page.locator('[data-join-row="11"] .join-same').innerText()), 'name and loft name already in the club are shown');
+  check(await page.locator('[data-join-row="12"] .join-same').count() === 0 && /new to your club/.test(await page.locator('[data-join-row="12"]').innerText()), 'a new name and loft are marked new');
   check(await page.locator('[data-join-approve]').isDisabled(), 'nothing selected: Approve disabled');
   await page.check('[data-join-all]');
   check(/Approve 3/.test(await page.locator('[data-join-approve]').innerText()) && (await page.locator('[data-join-pick]:checked').count()) === 3, 'Select all ticks every request');
