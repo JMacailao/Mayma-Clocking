@@ -3,6 +3,15 @@
 import { supabase, escapeHTML, message, authError } from '../../../assets/js/shared.js';
 import { dmsText } from '../../../assets/js/my-coordinates.js';
 
+// The club already has a member with this member's name, or a loft with this
+// loft name (join-duplicates.sql): a warning only, the request can still be sent.
+export function joinWarning(r, loft = r?.loft_name) {
+  const notes = [];
+  if (r?.same_name) notes.push('A member with your name is already in this club. The club may have added you before: say so in the message, so the admin does not make a second record.');
+  if (r?.same_loft_name) notes.push(`The loft name “${loft || ''}” is already used in this club. Use your own loft name, or explain in the message.`);
+  return notes.length ? `<span class="join-same" role="note">${notes.map(n => `<span>${escapeHTML(n)}</span>`).join('')}</span>` : '';
+}
+
 export async function mountMyClubs(panel) {
   const [{ data, error }, { data: allClubs }] = await Promise.all([supabase.rpc('member_my_clubs'), supabase.rpc('public_result_clubs')]);
   if (error) { panel.hidden = true; console.warn('My clubs unavailable:', error.message); return; }
@@ -18,11 +27,12 @@ export async function mountMyClubs(panel) {
     <ul class="my-clubs">${clubs.map(c => `<li class="${c.is_on ? 'is-on' : 'is-off'}">
       <div><strong>${escapeHTML(c.club_name)}</strong><span class="small">Member ID ${escapeHTML(c.member_no || '—')} · ${escapeHTML(c.loft_name || '')}</span></div>
       <label class="my-club-switch"><input type="checkbox" role="switch" data-club-on="${c.club_id}" ${c.is_on ? 'checked' : ''} ${c.is_on && onCount === 1 ? 'disabled title="Keep at least one club On"' : ''} aria-label="${escapeHTML(c.club_name)} on or off"><span>${c.is_on ? 'On' : 'Off'}</span></label></li>`).join('')}</ul>
-    ${requests.length ? `<h4 class="my-clubs-sub">Join requests</h4><ul class="my-clubs my-clubs-requests">${requests.map(r => `<li><div><strong>${escapeHTML(r.club_name)}</strong><span class="small">${r.status === 'pending' ? 'Waiting for the club to approve' : r.status === 'approved' ? 'Approved' : 'Declined by the club'}</span></div>${r.status === 'pending' ? `<button class="text-button danger-text" type="button" data-cancel-join="${r.id}">Cancel</button>` : `<span class="tag ${r.status === 'approved' ? 'verified' : 'closed'}">${r.status === 'approved' ? 'Approved' : 'Declined'}</span>`}</li>`).join('')}</ul>` : ''}
+    ${requests.length ? `<h4 class="my-clubs-sub">Join requests</h4><ul class="my-clubs my-clubs-requests">${requests.map(r => `<li><div><strong>${escapeHTML(r.club_name)}</strong><span class="small">${r.status === 'pending' ? 'Waiting for the club to approve' : r.status === 'approved' ? 'Approved' : 'Declined by the club'}</span>${r.status === 'pending' ? joinWarning(r) : ''}</div>${r.status === 'pending' ? `<button class="text-button danger-text" type="button" data-cancel-join="${r.id}">Cancel</button>` : `<span class="tag ${r.status === 'approved' ? 'verified' : 'closed'}">${r.status === 'approved' ? 'Approved' : 'Declined'}</span>`}</li>`).join('')}</ul>` : ''}
     <details class="my-clubs-join"${free.length ? '' : ' hidden'}><summary class="button secondary">＋ Join another club</summary>
       <form class="form-grid" data-join-form>
         <label class="field"><span>Club</span><select name="club_id" required><option value="">Choose a club</option>${free.map(c => `<option value="${c.club_id}">${escapeHTML(c.club_name)}</option>`).join('')}</select></label>
         <label class="field"><span>Loft name in that club</span><input name="loft_name" required minlength="2" maxlength="120" value="${escapeHTML(firstLoft)}"></label>
+        <div class="my-clubs-check" data-join-check aria-live="polite"></div>
         <label class="my-clubs-same"><input type="checkbox" name="same_loft" checked> <span>Same loft (same location) as in ${escapeHTML(firstClub)}</span></label>
         <div class="my-clubs-loft" data-loft-location hidden>
           <p class="small">Race distances are measured to this loft. Stand at the loft and press the button, or type the decimal coordinates.</p>
@@ -54,6 +64,18 @@ export async function mountMyClubs(panel) {
     // A different loft: its location, from the phone's GPS or typed in.
     const loftBox = form.querySelector('[data-loft-location]'), gpsStatus = form.querySelector('[data-loft-gps-status]');
     form.elements.same_loft.onchange = () => { loftBox.hidden = form.elements.same_loft.checked; };
+    // Before sending: is the name or loft name already in the chosen club?
+    const checkBox = form.querySelector('[data-join-check]');
+    let timer = 0, asked = 0;
+    const check = async () => {
+      const club = Number(form.elements.club_id.value), loft = form.elements.loft_name.value.trim(), ask = ++asked;
+      if (!club) { checkBox.innerHTML = ''; return; }
+      const { data: found, error: checkError } = await supabase.rpc('member_join_check', { p_club_id: club, p_loft_name: loft });
+      if (ask !== asked) return;
+      checkBox.innerHTML = checkError ? '' : joinWarning(found, loft);
+    };
+    form.elements.club_id.onchange = check;
+    form.elements.loft_name.oninput = () => { clearTimeout(timer); timer = setTimeout(check, 400); };
     form.querySelector('[data-loft-gps]').onclick = () => {
       if (!('geolocation' in navigator)) { gpsStatus.textContent = 'This browser cannot read the location. Type the coordinates.'; return; }
       gpsStatus.textContent = 'Getting the location… keep the phone still, outdoors.';
