@@ -51,7 +51,7 @@ module.exports = async (page, { open, check, sample, toast }) => {
   check(await page.locator('.join-list > li').count() === 3 && JSON.stringify(await page.locator('[data-join-no]').evaluateAll(l => l.map(i => i.value))) === '["51","52","53"]', 'requests listed with the next Member IDs');
   check(/Different loft:.*N 13°56'27\.96/.test(await page.locator('[data-join-row="11"]').innerText()), 'admin sees the different loft location');
   check(/Name already in your club: Ben Reyes \(ID 7, Old Loft\)/.test(await page.locator('[data-join-row="11"] .join-same').innerText()) && /Loft name already in your club: Ana Diaz \(ID 9, Hill Loft\)/.test(await page.locator('[data-join-row="11"] .join-same').innerText()), 'name and loft name already in the club are shown');
-  check(await page.locator('[data-join-row="12"] .join-same').count() === 0 && /new to your club/.test(await page.locator('[data-join-row="12"]').innerText()), 'a new name and loft are marked new');
+  check(await page.locator('[data-join-row="12"] .join-same').count() === 0 && !/already in your club|new to your club/.test(await page.locator('[data-join-row="12"]').innerText()), 'no match: no warning line');
   check(await page.locator('[data-join-approve]').isDisabled(), 'nothing selected: Approve disabled');
   await page.check('[data-join-all]');
   check(/Approve 3/.test(await page.locator('[data-join-approve]').innerText()) && (await page.locator('[data-join-pick]:checked').count()) === 3, 'Select all ticks every request');
