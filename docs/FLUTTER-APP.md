@@ -26,9 +26,20 @@ SQL is needed for the app.
 | Clocking → Eclock | **Start scanning** opens the *Ready to Scan* sheet. The phone's NFC reads each bird's tag (`submit_member_nfc_clock`). The sheet then shows *Scan Complete* or *Not clocked*, with **Scan next** / **Done**. |
 | History | Every clocking receipt (Verified / Provisional, Sticker / Eclock). |
 | Results | A club's public results on a chosen day (`public_race_results`). |
-| Settings | My clubs On / Off, change password, open the website, sign out. |
+| Settings | My clubs (Racing / No race now, automatic), change password, open the website, sign out. |
 
 Times are shown in Philippine time (UTC+8), the same as the website.
+
+## One sticker, many clubs (1.1.2)
+
+A member in several clubs can have the **same sticker** entered in each club's race.
+One scan of the scratch code clocks **every** open race with that sticker at the
+**same arrival time**; the receipt shows one section per club (✓ clocked, – already
+clocked, ✗ not clocked and why). Each club gets its own clocking, notification and
+Clock log line. A sticker that was clocked cannot be entered in a new race. Clubs are
+*Racing* while they have the member's bird in a race that is not closed (no switch).
+Apps 1.1.1 and older still clock every club; their receipt shows the first one.
+Details: `sticker-many-clubs.sql` and `docs/superpowers/specs/2026-12-04-one-sticker-many-clubs-design.md`.
 
 ## Club screens (administrators and staff)
 
