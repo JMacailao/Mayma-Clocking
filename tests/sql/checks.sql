@@ -763,14 +763,6 @@ DO $$ DECLARE v_user uuid; v_entry bigint; v_race bigint; v_club bigint; r jsonb
   r := public.submit_member_sticker_clock('222');
   ASSERT r->>'status' = 'accepted' AND r->>'club_name' = 'Test club' AND r->>'race' IS NOT NULL, 'clocked in the race found from the sticker: ' || r::text;
   ASSERT (public.submit_member_sticker_clock('222'))->>'status' = 'duplicate', 'second time: the receipt';
-  -- Its club switched Off: refused (needs a second club On).
-  IF to_regclass('public.member_links') IS NOT NULL AND (SELECT count(*) FROM public.member_links WHERE user_id = v_user AND is_on) > 1 THEN
-    DELETE FROM public.clock_events WHERE race_entry_id = v_entry;
-    PERFORM public.member_set_club_on(v_club, false);
-    r := public.submit_member_sticker_clock('222');
-    ASSERT r->>'status' = 'rejected' AND r->>'message' LIKE '%switched Off%', 'club Off: refused: ' || r::text;
-    PERFORM public.member_set_club_on(v_club, true);
-  END IF;
   -- Wrong codes: 10, then a 30-minute pause.
   FOR i IN 1 .. 9 LOOP r := public.submit_member_sticker_clock('NOPE' || i); END LOOP;
   ASSERT r->>'status' = 'rejected' AND (r->>'tries_left')::int = 1, '1 try left: ' || r::text;
@@ -1019,6 +1011,57 @@ DO $$ DECLARE v_super uuid := (SELECT id FROM public.app_profiles WHERE username
   PERFORM public.superadmin_set_bird_price_all(7.5);
   ASSERT NOT EXISTS (SELECT 1 FROM public.clubs WHERE bird_price <> 7.5), 'every club now has 7.50 per bird';
   PERFORM public.superadmin_set_bird_price_all(5);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+END $$;
+
+-- One sticker, many clubs: one scan clocks every club's race at the same time.
+DO $$ DECLARE v_user uuid; v_clubA bigint; v_clubB bigint; v_memA bigint; v_memB bigint; v_raceA bigint; v_raceB bigint; v_raceA2 bigint;
+  v_eA bigint; v_eB bigint; v_eA2 bigint; r jsonb; v_failed boolean; v_msg text; BEGIN
+  SELECT m.id, m.club_id, p.id INTO v_memA, v_clubA, v_user FROM public.members m JOIN public.app_profiles p ON p.member_id = m.id WHERE m.member_no = '161' LIMIT 1;
+  SELECT id INTO v_clubB FROM public.clubs WHERE name = 'Club B';
+  SELECT member_id INTO v_memB FROM public.member_links WHERE user_id = v_user AND club_id = v_clubB;
+  ASSERT v_memB IS NOT NULL, 'the member has a Club B record';
+  INSERT INTO public.barcode_stickers (barcode_number, scratch_code, source) VALUES ('MC-1', 'SCR-MC1', 'manual'), ('MC-2', 'SCR-MC2', 'manual');
+  INSERT INTO public.pigeons (club_id, member_id, ring_number, bird_name, color, loft_name, photo_path, bond_type)
+    VALUES (v_clubA, v_memA, 'PH-MC-A', 'Many', 'Blue', 'Loft', 'x/y.jpg', 'ring'), (v_clubB, v_memB, 'PH-MC-A', 'Many', 'Blue', 'Loft', 'x/y.jpg', 'ring');
+  INSERT INTO public.races (name, release_location, release_latitude, release_longitude, club_id, open_date, end_date, status, release_at_utc)
+    VALUES ('A Sunday', 'Point', 13, 121, v_clubA, current_date, current_date + 3, 'open', (now() AT TIME ZONE 'UTC') - interval '2 hours') RETURNING id INTO v_raceA;
+  INSERT INTO public.races (name, release_location, release_latitude, release_longitude, club_id, open_date, end_date, status, release_at_utc)
+    VALUES ('B Sunday', 'Point', 13, 121, v_clubB, current_date, current_date + 3, 'open', (now() AT TIME ZONE 'UTC') + interval '1 hour') RETURNING id INTO v_raceB;
+  INSERT INTO public.races (name, release_location, release_latitude, release_longitude, club_id, open_date, end_date, status, release_at_utc)
+    VALUES ('A Monday', 'Point', 13, 121, v_clubA, current_date, current_date + 3, 'open', (now() AT TIME ZONE 'UTC') - interval '1 hour') RETURNING id INTO v_raceA2;
+  INSERT INTO public.race_entries (race_id, member_id, pigeon_id, distance_m, barcode)
+    SELECT v_raceA, v_memA, p.id, 120000, 'MC-1' FROM public.pigeons p WHERE p.ring_number = 'PH-MC-A' AND p.club_id = v_clubA RETURNING id INTO v_eA;
+  INSERT INTO public.race_entries (race_id, member_id, pigeon_id, distance_m, barcode)
+    SELECT v_raceB, v_memB, p.id, 110000, 'MC-1' FROM public.pigeons p WHERE p.ring_number = 'PH-MC-A' AND p.club_id = v_clubB RETURNING id INTO v_eB;
+  PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
+  -- Club B not released yet: Club A is clocked, Club B says why.
+  r := public.submit_member_sticker_clock('SCR-MC1');
+  ASSERT r->>'status' = 'accepted' AND jsonb_array_length(r->'results') = 2, 'two results: ' || r::text;
+  ASSERT r->'results'->0->>'status' = 'accepted' AND r->'results'->0->>'club_name' = (SELECT name FROM public.clubs WHERE id = v_clubA), 'Club A first, accepted: ' || r::text;
+  ASSERT r->'results'->1->>'status' = 'rejected' AND r->'results'->1->>'message' LIKE '%not been released yet%', 'Club B not released: ' || r::text;
+  -- Club B released: the next scan clocks Club B and shows Club A as already clocked.
+  DELETE FROM public.clock_events WHERE race_entry_id = v_eA;
+  UPDATE public.races SET release_at_utc = (now() AT TIME ZONE 'UTC') - interval '3 hours' WHERE id = v_raceB;
+  r := public.submit_member_sticker_clock('SCR-MC1');
+  ASSERT (SELECT count(*) FROM public.clock_events WHERE race_entry_id IN (v_eA, v_eB)) = 2, 'both clubs clocked';
+  ASSERT (SELECT count(DISTINCT received_at_utc) FROM public.clock_events WHERE race_entry_id IN (v_eA, v_eB)) = 1, 'the same arrival time in both clubs';
+  ASSERT (SELECT bool_and(x->>'status' = 'accepted' AND x->>'speed_m_per_min' IS NOT NULL AND x->>'receipt_id' IS NOT NULL) FROM jsonb_array_elements(r->'results') x), 'each club its own receipt and speed: ' || r::text;
+  ASSERT (SELECT count(DISTINCT x->>'speed_m_per_min') FROM jsonb_array_elements(r->'results') x) = 2, 'each club its own speed (own release and distance)';
+  ASSERT (SELECT count(*) FROM public.member_sticker_log WHERE user_id = v_user AND code = 'SCR-MC1' AND status = 'accepted' AND club_id IN (v_clubA, v_clubB) AND created_at > now() - interval '1 minute') = 3, 'one log line per club and scan';
+  ASSERT (SELECT count(DISTINCT club_id) FROM public.member_sticker_log WHERE user_id = v_user AND code = 'SCR-MC1') = 2, 'each club its own log line';
+  r := public.submit_member_sticker_clock('SCR-MC1');
+  ASSERT r->>'status' = 'duplicate' AND (SELECT bool_and(x->>'status' = 'duplicate') FROM jsonb_array_elements(r->'results') x), 'third scan: both already clocked: ' || r::text;
+  -- Two races of the same club with the same sticker... cannot happen after clocking (task 2); a second sticker in two races of club A:
+  INSERT INTO public.race_entries (race_id, member_id, pigeon_id, distance_m, barcode)
+    SELECT v_raceA2, v_memA, p.id, 120000, 'MC-2' FROM public.pigeons p WHERE p.ring_number = 'PH-MC-A' AND p.club_id = v_clubA RETURNING id INTO v_eA2;
+  r := public.submit_member_sticker_clock('SCR-MC2');
+  ASSERT r->>'status' = 'accepted' AND jsonb_array_length(r->'results') = 1 AND r->>'race' = 'A Monday', 'a single race: same answer as before: ' || r::text;
+  -- A wrong code counts one try, with no results list.
+  DELETE FROM public.member_sticker_attempts;
+  r := public.submit_member_sticker_clock('NOPE-MC');
+  ASSERT r->>'status' = 'rejected' AND (r->>'tries_left')::int = 9 AND r->'results' IS NULL, 'wrong code: one try: ' || r::text;
+  DELETE FROM public.member_sticker_attempts;
   PERFORM set_config('request.jwt.claim.sub', '', true);
 END $$;
 

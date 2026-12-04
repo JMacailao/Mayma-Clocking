@@ -47,6 +47,7 @@
 --   member-auto-id.sql
 --   public-refused-clocks.sql
 --   join-duplicates.sql
+--   sticker-many-clubs.sql
 
 -- ============================================================================
 -- multi-club.sql
@@ -6321,4 +6322,167 @@ BEGIN
       FROM public.club_join_requests r JOIN public.clubs c ON c.id = r.club_id WHERE r.user_id = v_user AND (r.status = 'pending' OR r.decided_at > now() - interval '30 days')), '[]'::jsonb));
 END;
 $$;
+
+
+-- ============================================================================
+-- sticker-many-clubs.sql
+-- ============================================================================
+-- One sticker, many clubs (docs/superpowers/specs/2026-12-04-one-sticker-many-clubs-design.md).
+--
+-- 1. One scan of the scratch code clocks every open race where the sticker is
+--    entered for this member, in every club, at the same arrival time. The
+--    answer keeps the old fields (from the first result) for old apps and adds
+--    `results`: one object per race.
+-- 2. A sticker that was clocked cannot be entered in a new race.
+-- 3. Clubs are On / Off by themselves: "Racing" while the member has a bird in
+--    a race that is not closed. Off never hides anything.
+-- 4. Approving a join request can merge the login into the club's existing
+--    record for that member (keeps its Member ID, loft and history).
+
+-- 1. Clocking ---------------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public._member_sticker_clock_core(p_code text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_user uuid := (SELECT auth.uid());
+  v_code text := public.normalize_sticker_code(p_code);
+  v_all bigint[];
+  v_entry public.race_entries%ROWTYPE; v_race public.races%ROWTYPE; v_club text;
+  v_clock public.clock_events%ROWTYPE; v_now timestamp without time zone;
+  v_try public.member_sticker_attempts%ROWTYPE;
+  v_limit constant integer := 10; v_window constant interval := interval '30 minutes';
+  v_message text; v_one jsonb; v_results jsonb := '[]'::jsonb; v_first jsonb; v_accepted int;
+  v_chat boolean := coalesce(current_setting('avilonx.clock_channel', true), '') IN ('telegram', 'messenger');
+BEGIN
+  IF public.current_member_id() IS NULL THEN RAISE EXCEPTION 'Member account required.' USING ERRCODE = '42501'; END IF;
+  IF v_code IS NULL OR length(v_code) > 120 THEN RAISE EXCEPTION 'Scan or type the scratch code.' USING ERRCODE = '22023'; END IF;
+  -- Every member record of this login (all clubs).
+  IF to_regprocedure('public.current_member_all_ids()') IS NOT NULL THEN
+    EXECUTE 'SELECT public.current_member_all_ids()' INTO v_all;
+  ELSE
+    v_all := ARRAY[public.current_member_id()];
+  END IF;
+
+  SELECT * INTO v_try FROM public.member_sticker_attempts WHERE user_id = v_user FOR UPDATE;
+  IF v_try.locked_until > now() THEN
+    RETURN jsonb_build_object('status', 'locked', 'message', format('Too many wrong codes. Sticker clocking is paused until %s. Ask your club to record this clocking.',
+      to_char(v_try.locked_until AT TIME ZONE 'Asia/Manila', 'HH12:MI AM')));
+  END IF;
+
+  -- One arrival time for every club.
+  v_now := clock_timestamp() AT TIME ZONE 'UTC';
+  FOR v_entry IN
+    SELECT e.*
+    FROM public.race_entries AS e
+    JOIN public.races AS r ON r.id = e.race_id
+    LEFT JOIN public.barcode_stickers AS s ON s.barcode_number = e.barcode
+    WHERE e.member_id = ANY(v_all) AND r.status = 'open'
+      AND (s.scratch_code = v_code OR (s.barcode_number IS NOT NULL AND s.scratch_code IS NULL AND e.barcode = v_code))
+    ORDER BY e.id
+    FOR UPDATE OF e
+  LOOP
+    SELECT * INTO v_race FROM public.races WHERE id = v_entry.race_id;
+    SELECT c.name INTO v_club FROM public.clubs AS c WHERE c.id = v_race.club_id;
+    v_one := jsonb_build_object('race_id', v_race.id, 'race', v_race.name, 'club_name', v_club, 'pigeon_ring', v_entry.pigeon_ring, 'barcode', v_entry.barcode);
+    SELECT c.* INTO v_clock FROM public.clock_events AS c WHERE c.race_entry_id = v_entry.id;
+    IF FOUND THEN
+      v_one := v_one || jsonb_build_object('status', 'duplicate', 'message', 'This pigeon already has a receipt.', 'receipt_id', v_clock.id, 'received_at_utc', v_clock.received_at_utc)
+        || COALESCE(public._clock_receipt_details(v_entry.id, v_clock.id), '{}'::jsonb);
+    ELSIF v_chat AND (SELECT (to_jsonb(c) ->> 'chat_clocking') FROM public.clubs AS c WHERE c.id = v_race.club_id) = 'false' THEN
+      v_one := v_one || jsonb_build_object('status', 'rejected', 'message', format('%s does not allow clocking by chat. Clock in the AvilonX app or on the website.', v_club));
+    ELSIF v_race.release_at_utc IS NULL OR v_now <= v_race.release_at_utc THEN
+      v_one := v_one || jsonb_build_object('status', 'rejected', 'message', format('%s (%s) has not been released yet.', v_race.name, v_club));
+    ELSE
+      INSERT INTO public.clock_events (race_entry_id, pigeon_ring, received_at_utc, source, verification)
+      VALUES (v_entry.id, v_entry.pigeon_ring, v_now, 'barcode', 'provisional') RETURNING * INTO v_clock;
+      v_one := v_one || jsonb_build_object('status', 'accepted', 'message', format('Clocked in %s (%s). Server time recorded, provisional until the club verifies it.', v_race.name, v_club),
+          'receipt_id', v_clock.id, 'received_at_utc', v_clock.received_at_utc)
+        || COALESCE(public._clock_receipt_details(v_entry.id, v_clock.id), '{}'::jsonb);
+    END IF;
+    v_results := v_results || jsonb_build_array(v_one);
+  END LOOP;
+
+  IF jsonb_array_length(v_results) > 0 THEN
+    -- Accepted first, then already clocked, then not clocked; by club name.
+    SELECT jsonb_agg(x ORDER BY CASE x->>'status' WHEN 'accepted' THEN 0 WHEN 'duplicate' THEN 1 ELSE 2 END, x->>'club_name', x->>'race')
+      INTO v_results FROM jsonb_array_elements(v_results) AS x;
+    v_first := v_results->0;
+    SELECT count(*) INTO v_accepted FROM jsonb_array_elements(v_results) AS x WHERE x->>'status' = 'accepted';
+    IF v_accepted > 1 THEN
+      v_first := v_first || jsonb_build_object('message', format('Clocked in %s races at the same time. Server time recorded, provisional until each club verifies it.', v_accepted));
+    END IF;
+    RETURN v_first || jsonb_build_object('results', v_results);
+  END IF;
+
+  -- Not in an open race: the newest entry with this sticker (its receipt, or why not).
+  SELECT e.* INTO v_entry
+  FROM public.race_entries AS e
+  JOIN public.races AS r ON r.id = e.race_id
+  LEFT JOIN public.barcode_stickers AS s ON s.barcode_number = e.barcode
+  WHERE e.member_id = ANY(v_all)
+    AND (s.scratch_code = v_code OR (s.barcode_number IS NOT NULL AND s.scratch_code IS NULL AND e.barcode = v_code))
+  ORDER BY r.release_at_utc DESC NULLS LAST, e.id DESC
+  LIMIT 1;
+
+  IF NOT FOUND THEN
+    -- The reference barcode (the sticker's own number) scanned by mistake: not a guess.
+    IF EXISTS (SELECT 1 FROM public.race_entries AS e JOIN public.races AS r ON r.id = e.race_id
+               JOIN public.barcode_stickers AS s ON s.barcode_number = e.barcode
+               WHERE e.member_id = ANY(v_all) AND e.barcode = v_code AND s.scratch_code IS NOT NULL AND r.status = 'open') THEN
+      RETURN jsonb_build_object('status', 'rejected', 'message', 'That is the reference barcode. Scan the clocking barcode on the right-hand piece of the sticker.');
+    END IF;
+    INSERT INTO public.member_sticker_attempts AS a (user_id, failed, window_start) VALUES (v_user, 1, now())
+    ON CONFLICT (user_id) DO UPDATE SET
+      failed = CASE WHEN a.window_start < now() - v_window THEN 1 ELSE a.failed + 1 END,
+      window_start = CASE WHEN a.window_start < now() - v_window THEN now() ELSE a.window_start END
+    RETURNING * INTO v_try;
+    IF v_try.failed >= v_limit THEN
+      UPDATE public.member_sticker_attempts SET locked_until = now() + v_window, failed = 0, window_start = now() WHERE user_id = v_user;
+      v_message := 'This code does not match a sticker registered to you in any race. Too many wrong codes: sticker clocking is paused for 30 minutes. Ask your club to record this clocking.';
+    ELSE
+      v_message := format('This code does not match a sticker registered to you in any race. %s tries left.', v_limit - v_try.failed);
+    END IF;
+    RETURN jsonb_build_object('status', 'rejected', 'message', v_message, 'tries_left', GREATEST(v_limit - v_try.failed, 0));
+  END IF;
+
+  SELECT * INTO v_race FROM public.races WHERE id = v_entry.race_id;
+  SELECT c.name INTO v_club FROM public.clubs AS c WHERE c.id = v_race.club_id;
+  SELECT c.* INTO v_clock FROM public.clock_events AS c WHERE c.race_entry_id = v_entry.id;
+  IF FOUND THEN
+    RETURN jsonb_build_object('status', 'duplicate', 'race_id', v_race.id, 'message', 'This pigeon already has a receipt.', 'receipt_id', v_clock.id, 'received_at_utc', v_clock.received_at_utc,
+      'pigeon_ring', v_entry.pigeon_ring, 'barcode', v_entry.barcode, 'race', v_race.name, 'club_name', v_club)
+      || COALESCE(public._clock_receipt_details(v_entry.id, v_clock.id), '{}'::jsonb);
+  END IF;
+  RETURN jsonb_build_object('status', 'rejected', 'race_id', v_race.id, 'race', v_race.name, 'club_name', v_club, 'pigeon_ring', v_entry.pigeon_ring,
+    'message', format('This sticker is entered in %s (%s), which is not open for clocking.', v_race.name, v_club));
+END;
+$$;
+REVOKE ALL ON FUNCTION public._member_sticker_clock_core(text) FROM PUBLIC, anon, authenticated;
+
+-- The clocking, then one Clock log row per race (each club sees its own line).
+CREATE OR REPLACE FUNCTION public.submit_member_sticker_clock(p_code text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_result jsonb := public._member_sticker_clock_core(p_code);
+  v_one jsonb; v_club bigint;
+  v_channel text := coalesce(nullif(current_setting('avilonx.clock_channel', true), ''), 'sticker');
+BEGIN
+  BEGIN
+    FOR v_one IN SELECT x FROM jsonb_array_elements(coalesce(v_result->'results', jsonb_build_array(v_result))) AS x LOOP
+      v_club := NULL;
+      IF (v_one ->> 'race_id') IS NOT NULL THEN SELECT club_id INTO v_club FROM public.races WHERE id = (v_one ->> 'race_id')::bigint; END IF;
+      INSERT INTO public.member_sticker_log (user_id, member_id, club_id, method, code, status, message, race_id, race_name, pigeon_ring, sent_at)
+      VALUES ((SELECT auth.uid()), public.current_member_id(), COALESCE(v_club, public.current_club_id()), v_channel,
+              left(btrim(p_code), 120), v_one ->> 'status', v_one ->> 'message',
+              (v_one ->> 'race_id')::bigint, v_one ->> 'race', v_one ->> 'pigeon_ring',
+              nullif(current_setting('avilonx.sent_at', true), '')::timestamptz);
+    END LOOP;
+    DELETE FROM public.member_sticker_log WHERE user_id = (SELECT auth.uid()) AND created_at < now() - interval '90 days';
+  EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'Clock log not written: %', SQLERRM;
+  END;
+  RETURN v_result;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.submit_member_sticker_clock(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.submit_member_sticker_clock(text) TO authenticated;
 
