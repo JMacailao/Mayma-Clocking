@@ -43,6 +43,21 @@ const HELP = "Send the scratch code of the arriving pigeon's sticker (for exampl
 // The answer to a scratch code: clocked, already clocked, or why not.
 function clockReply(r: Record<string, unknown>): string {
   if (r.status === "not_linked") return "This chat is not connected to AvilonX. Open AvilonX → Settings → Telegram and press Connect Telegram.";
+  // One sticker in several clubs (sticker-many-clubs.sql): one line per club, the time once.
+  const many = Array.isArray(r.results) ? r.results as Record<string, unknown>[] : [];
+  if (many.length > 1) {
+    const lines = [`Pigeon ${r.pigeon_ring} ${r.status === "accepted" ? "clocked" : "already clocked"} at ${phTime(r.received_at_utc)} (PH)`, ""];
+    for (const x of many) {
+      const name = `${x.club_name} · ${x.race}`;
+      if (x.status === "accepted") {
+        const detail = [flight(x.flight_seconds) && `Flying ${flight(x.flight_seconds)}`, x.speed_m_per_min != null && `${Number(x.speed_m_per_min).toLocaleString("en-PH", { maximumFractionDigits: 3 })} m/min`].filter(Boolean).join(" · ");
+        lines.push(`✓ ${name}${detail ? `\n   ${detail}` : ""}`);
+      } else if (x.status === "duplicate") lines.push(`– ${name} · Already clocked ${phTime(x.received_at_utc)}`);
+      else lines.push(`✗ ${name}\n   ${x.message ?? "Not clocked."}`);
+    }
+    if (r.status === "accepted") lines.push("", "Provisional until each club verifies it. Bring the pigeon for Show up.");
+    return lines.join("\n");
+  }
   if (r.status === "accepted" || r.status === "duplicate") {
     const lines = [
       r.status === "accepted" ? `✓ Clocked: ${r.pigeon_ring}` : `Already clocked: ${r.pigeon_ring}`,

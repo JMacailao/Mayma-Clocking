@@ -20,6 +20,11 @@ async function loadFunction() {
     if (String(url).includes('/rpc/telegram_sticker_clock')) return json(({
       A7K2Q9: { status: 'accepted', pigeon_ring: 'PH-1', race: 'Lipa Derby', club_name: 'JMB Club', received_at_utc: '2026-12-01 01:41:07', flight_seconds: 7867, speed_m_per_min: 1203.5544 },
       OLD123: { status: 'duplicate', pigeon_ring: 'PH-2', race: 'Lipa Derby', received_at_utc: '2026-12-01 01:00:00' },
+      MANY12: { status: 'accepted', pigeon_ring: 'PH-3', race: 'Sunday Race', club_name: 'Club A', received_at_utc: '2026-12-01 02:42:15', results: [
+        { status: 'accepted', pigeon_ring: 'PH-3', race: 'Sunday Race', club_name: 'Club A', received_at_utc: '2026-12-01 02:42:15', flight_seconds: 11535, speed_m_per_min: 1234.567 },
+        { status: 'accepted', pigeon_ring: 'PH-3', race: 'Sunday Race', club_name: 'Club B', received_at_utc: '2026-12-01 02:42:15', flight_seconds: 11235, speed_m_per_min: 1198.33 },
+        { status: 'duplicate', pigeon_ring: 'PH-3', race: 'Sunday Race', club_name: 'Club C', received_at_utc: '2026-12-01 02:40:02' },
+        { status: 'rejected', pigeon_ring: 'PH-3', race: 'Sunday Race', club_name: 'Club D', message: 'Club D does not allow clocking by chat. Clock in the AvilonX app or on the website.' }] },
       NOPE12: { status: 'rejected', message: 'This code does not match a sticker registered to you in any race. 9 tries left.' },
     })[body.p_code] ?? { status: 'not_linked' });
     if (String(url).includes('/rpc/')) return json(1);
@@ -78,6 +83,13 @@ test('Telegram bot: a scratch code clocks the pigeon and the bot answers', async
   assert.equal(r.reply.reply_to_message_id, 5, 'answers the message with the code');
   r = await send('OLD123');
   assert.match(r.reply.text, /^Already clocked: PH-2/);
+  r = await send('MANY12');
+  assert.match(r.reply.text, /^Pigeon PH-3 clocked at 10:42:15\sAM \(PH\)\n/, 'one arrival time for every club');
+  assert.match(r.reply.text, /✓ Club A · Sunday Race\n   Flying 03:12:15 · 1,234\.567 m\/min/);
+  assert.match(r.reply.text, /✓ Club B · Sunday Race\n   Flying 03:07:15 · 1,198\.33 m\/min/);
+  assert.match(r.reply.text, /– Club C · Sunday Race · Already clocked 10:40:02\sAM/);
+  assert.match(r.reply.text, /✗ Club D · Sunday Race\n   Club D does not allow clocking by chat/);
+  assert.equal((r.reply.text.match(/Arrival|clocked at/g) || []).length, 1, 'the time is said once');
   r = await send('NOPE12');
   assert.match(r.reply.text, /^✗ Not clocked\nThis code does not match a sticker registered to you in any race\. 9 tries left\./);
   r = await send('ABC999', 77);
