@@ -9,7 +9,7 @@ import { dmsText } from '../../../assets/js/my-coordinates.js';
 const who = list => list.map(m => `${m.full_name || '—'} (ID ${m.member_no}${m.loft_name ? `, ${m.loft_name}` : ''})`).join('; ');
 export function sameText(r) {
   const name = r.same_name || [], loft = r.same_loft_name || [];
-  if (!name.length && !loft.length) return '<span class="small join-clear">Name and loft name are new to your club.</span>';
+  if (!name.length && !loft.length) return '';
   return `<span class="join-same" role="note">${name.length ? `<span><strong>Name already in your club:</strong> ${escapeHTML(who(name))}</span>` : ''}${loft.length ? `<span><strong>Loft name already in your club:</strong> ${escapeHTML(who(loft))}</span>` : ''}</span>`;
 }
 
