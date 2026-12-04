@@ -6606,3 +6606,91 @@ DROP TRIGGER IF EXISTS race_entries_zz_member_racing ON public.race_entries;
 CREATE TRIGGER race_entries_zz_member_racing AFTER INSERT ON public.race_entries
   FOR EACH ROW EXECUTE FUNCTION public._race_entry_member_racing();
 
+-- 4. Join requests: merge into the club's existing record -------------------------------------------
+-- A record "has an account" when a login already uses it.
+CREATE OR REPLACE FUNCTION public._member_has_account(p_member bigint)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT EXISTS (SELECT 1 FROM public.member_links WHERE member_id = p_member)
+      OR EXISTS (SELECT 1 FROM public.app_profiles WHERE member_id = p_member);
+$$;
+REVOKE ALL ON FUNCTION public._member_has_account(bigint) FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.admin_join_requests()
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_club bigint := public.current_club_id(); v_next bigint;
+BEGIN
+  IF NOT public.is_app_admin() THEN RAISE EXCEPTION 'Club administrator account required.' USING ERRCODE = '42501'; END IF;
+  SELECT coalesce(max(m.member_no::bigint), 0) + 1 INTO v_next FROM public.members m WHERE m.club_id = v_club AND m.member_no ~ '^\d{1,15}$';
+  RETURN jsonb_build_object('next_member_no', v_next, 'requests', coalesce((SELECT jsonb_agg(jsonb_build_object(
+      'id', r.id, 'loft_name', r.loft_name, 'message', r.message, 'created_at', r.created_at,
+      'full_name', pm.full_name, 'phone', pm.phone,
+      'same_loft', r.latitude IS NULL, 'latitude', coalesce(r.latitude, pm.latitude), 'longitude', coalesce(r.longitude, pm.longitude),
+      'clubs', (SELECT string_agg(c.name, ', ' ORDER BY c.name) FROM public.member_links l JOIN public.clubs c ON c.id = l.club_id WHERE l.user_id = r.user_id),
+      'same_name', coalesce((SELECT jsonb_agg(jsonb_build_object('member_id', m.id, 'member_no', m.member_no, 'full_name', m.full_name, 'loft_name', m.loft_name,
+          'has_account', public._member_has_account(m.id)) ORDER BY m.member_no)
+        FROM public.members m WHERE m.club_id = v_club AND public._join_key(m.full_name) = public._join_key(pm.full_name)), '[]'::jsonb),
+      'same_loft_name', coalesce((SELECT jsonb_agg(jsonb_build_object('member_no', m.member_no, 'full_name', m.full_name, 'loft_name', m.loft_name) ORDER BY m.member_no)
+        FROM public.members m WHERE m.club_id = v_club AND public._join_key(m.loft_name) = public._join_key(r.loft_name)), '[]'::jsonb)) ORDER BY r.created_at)
+    FROM public.club_join_requests r JOIN public.app_profiles p ON p.id = r.user_id LEFT JOIN public.members pm ON pm.id = p.member_id
+    WHERE r.club_id = v_club AND r.status = 'pending'), '[]'::jsonb));
+END;
+$$;
+REVOKE ALL ON FUNCTION public.admin_join_requests() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_join_requests() TO authenticated;
+
+-- Approve: p_merge_member_ids[i] = the club's existing record to link this login
+-- to (keeps its Member ID, loft, location and history), or NULL to create a new
+-- record as before (name and contact from the member's first club).
+DROP FUNCTION IF EXISTS public.admin_decide_join_requests(bigint[], boolean, text[]);
+CREATE OR REPLACE FUNCTION public.admin_decide_join_requests(p_ids bigint[], p_approve boolean, p_member_nos text[] DEFAULT NULL, p_merge_member_ids bigint[] DEFAULT NULL)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_club bigint := public.current_club_id(); v_req public.club_join_requests; v_src public.members; v_target public.members;
+  v_no text; v_member bigint; v_done int := 0; i int; v_merge bigint;
+BEGIN
+  IF NOT public.is_app_admin() THEN RAISE EXCEPTION 'Club administrator account required.' USING ERRCODE = '42501'; END IF;
+  IF p_ids IS NULL OR array_length(p_ids, 1) IS NULL THEN RAISE EXCEPTION 'Select the requests first.' USING ERRCODE = '22023'; END IF;
+  FOR i IN 1 .. array_length(p_ids, 1) LOOP
+    SELECT * INTO v_req FROM public.club_join_requests WHERE id = p_ids[i] AND club_id = v_club AND status = 'pending' FOR UPDATE;
+    IF v_req.id IS NULL THEN CONTINUE; END IF;
+    IF NOT p_approve THEN
+      UPDATE public.club_join_requests SET status = 'declined', decided_at = now(), decided_by = (SELECT auth.uid()) WHERE id = v_req.id;
+      v_done := v_done + 1; CONTINUE;
+    END IF;
+    v_merge := p_merge_member_ids[i];
+    IF v_merge IS NOT NULL THEN
+      SELECT * INTO v_target FROM public.members WHERE id = v_merge AND club_id = v_club FOR UPDATE;
+      IF v_target.id IS NULL THEN RAISE EXCEPTION 'Choose a member of your club to merge with.' USING ERRCODE = '22023'; END IF;
+      IF public._member_has_account(v_target.id) THEN
+        RAISE EXCEPTION '% (ID %) already has an AvilonX account. Choose Create a new member.', coalesce(v_target.full_name, 'This member'), v_target.member_no USING ERRCODE = '22023';
+      END IF;
+      v_member := v_target.id;
+    ELSE
+      v_no := btrim(coalesce(p_member_nos[i], ''));
+      IF v_no = '' THEN RAISE EXCEPTION 'Give each member a Member ID.' USING ERRCODE = '22023'; END IF;
+      IF EXISTS (SELECT 1 FROM public.members WHERE club_id = v_club AND member_no = v_no) THEN
+        RAISE EXCEPTION 'Member ID % is already used in your club.', v_no USING ERRCODE = '23505';
+      END IF;
+      SELECT m.* INTO v_src FROM public.app_profiles p JOIN public.members m ON m.id = p.member_id WHERE p.id = v_req.user_id;
+      INSERT INTO public.members (member_no, full_name, first_name, middle_name, last_name, loft_name, address, phone, latitude, longitude, club_id)
+      VALUES (v_no, coalesce(v_src.full_name, v_req.loft_name), v_src.first_name, v_src.middle_name, v_src.last_name, v_req.loft_name,
+        v_src.address, v_src.phone, coalesce(v_req.latitude, v_src.latitude), coalesce(v_req.longitude, v_src.longitude), v_club)
+      RETURNING id INTO v_member;
+    END IF;
+    INSERT INTO public.member_links (user_id, club_id, member_id) VALUES (v_req.user_id, v_club, v_member) ON CONFLICT DO NOTHING;
+    IF NOT EXISTS (SELECT 1 FROM public.member_links WHERE user_id = v_req.user_id AND club_id = v_club AND member_id = v_member) THEN
+      RAISE EXCEPTION 'This member is already in your club.' USING ERRCODE = '23505';
+    END IF;
+    UPDATE public.club_join_requests SET status = 'approved', decided_at = now(), decided_by = (SELECT auth.uid()), member_id = v_member WHERE id = v_req.id;
+    IF to_regprocedure('public._push_queue(uuid,text,text,text,text)') IS NOT NULL THEN
+      PERFORM public._push_queue(v_req.user_id, 'Welcome to ' || (SELECT name FROM public.clubs WHERE id = v_club), 'You are now a member. Your clubs are in Settings.', 'pages/member/settings/index.html', 'joined-' || v_member);
+    END IF;
+    v_done := v_done + 1;
+  END LOOP;
+  RETURN jsonb_build_object('done', v_done);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.admin_decide_join_requests(bigint[], boolean, text[], bigint[]) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_decide_join_requests(bigint[], boolean, text[], bigint[]) TO authenticated;
+
+NOTIFY pgrst, 'reload schema';
+

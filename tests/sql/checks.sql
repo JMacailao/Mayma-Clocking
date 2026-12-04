@@ -1099,4 +1099,39 @@ DO $$ DECLARE v_user uuid; v_clubA bigint; v_clubB bigint; v_memA bigint; v_memB
   ASSERT v_msg LIKE '%already clocked%in another club%', 'another club is told without the other club''s name: ' || coalesce(v_msg, 'accepted');
 END $$;
 
+-- Join approval can merge the login into the club's existing record for that member.
+DO $$ DECLARE v_member uuid; v_name text; v_clubd bigint; v_admind uuid; v_other uuid; v_rec bigint; v_taken bigint; v_req jsonb; v_id bigint; v_msg text; v_count int; BEGIN
+  SELECT p.id, m.full_name INTO v_member, v_name FROM public.app_profiles p JOIN public.members m ON m.id = p.member_id WHERE m.member_no = '161' LIMIT 1;
+  INSERT INTO public.clubs (name) VALUES ('Club D') RETURNING id INTO v_clubd;
+  INSERT INTO auth.users (email) VALUES ('admind@users.mayma.invalid') RETURNING id INTO v_admind;
+  INSERT INTO public.app_profiles (id, role, username, club_id, is_active) VALUES (v_admind, 'admin', 'admind', v_clubd, true);
+  INSERT INTO public.members (member_no, full_name, loft_name, latitude, longitude, club_id) VALUES ('7', v_name, 'Old Loft', 14.1, 121.2, v_clubd) RETURNING id INTO v_rec;
+  INSERT INTO public.members (member_no, full_name, loft_name, latitude, longitude, club_id) VALUES ('8', v_name, 'Other Loft', 14.2, 121.3, v_clubd) RETURNING id INTO v_taken;
+  INSERT INTO auth.users (email) VALUES ('other8@users.mayma.invalid') RETURNING id INTO v_other;
+  INSERT INTO public.app_profiles (id, role, username, club_id, member_id, is_active) VALUES (v_other, 'member', 'other8', v_clubd, v_taken, true);
+  PERFORM set_config('request.jwt.claim.sub', v_member::text, true);
+  PERFORM public.member_join_club(v_clubd, 'Hill Loft', '');
+  PERFORM set_config('request.jwt.claim.sub', v_admind::text, true);
+  v_req := public.admin_join_requests()->'requests'->0;
+  v_id := (v_req->>'id')::bigint;
+  ASSERT jsonb_array_length(v_req->'same_name') = 2
+    AND (SELECT x->>'has_account' FROM jsonb_array_elements(v_req->'same_name') x WHERE (x->>'member_id')::bigint = v_rec) = 'false'
+    AND (SELECT x->>'has_account' FROM jsonb_array_elements(v_req->'same_name') x WHERE (x->>'member_id')::bigint = v_taken) = 'true', 'matches show the record id and whether it has an account: ' || v_req::text;
+  -- A record with its own account cannot be merged.
+  BEGIN PERFORM public.admin_decide_join_requests(ARRAY[v_id], true, ARRAY[NULL::text], ARRAY[v_taken]); EXCEPTION WHEN others THEN v_msg := SQLERRM; END;
+  ASSERT v_msg LIKE '%(ID 8) already has an AvilonX account. Choose Create a new member.', 'record with an account refused: ' || coalesce(v_msg, 'merged');
+  -- A record of another club cannot be merged.
+  v_msg := NULL;
+  BEGIN PERFORM public.admin_decide_join_requests(ARRAY[v_id], true, ARRAY[NULL::text], ARRAY[(SELECT id FROM public.members WHERE member_no = '161' LIMIT 1)]); EXCEPTION WHEN others THEN v_msg := SQLERRM; END;
+  ASSERT v_msg IS NOT NULL, 'a record of another club is refused';
+  -- Merge: the login joins record 7; ID, loft and location stay; no new record.
+  SELECT count(*) INTO v_count FROM public.members WHERE club_id = v_clubd;
+  ASSERT (public.admin_decide_join_requests(ARRAY[v_id], true, ARRAY[NULL::text], ARRAY[v_rec])->>'done')::int = 1, 'merged';
+  ASSERT (SELECT count(*) FROM public.members WHERE club_id = v_clubd) = v_count, 'no second record';
+  ASSERT EXISTS (SELECT 1 FROM public.member_links WHERE user_id = v_member AND club_id = v_clubd AND member_id = v_rec), 'login linked to record 7';
+  ASSERT (SELECT member_no || '|' || loft_name || '|' || latitude FROM public.members WHERE id = v_rec) = '7|Old Loft|14.1000000', 'record keeps its ID, loft and location';
+  ASSERT (SELECT member_id FROM public.club_join_requests WHERE id = v_id) = v_rec AND (SELECT status FROM public.club_join_requests WHERE id = v_id) = 'approved', 'request approved with record 7';
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+END $$;
+
 SELECT 'All database checks passed.' AS result;
