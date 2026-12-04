@@ -19,7 +19,7 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  late Future<Map<String, dynamic>> _clubs = Api.myClubs();
+  late final Future<Map<String, dynamic>> _clubs = Api.myClubs();
   final _pass = TextEditingController(), _again = TextEditingController();
   bool _saving = false;
 
@@ -43,17 +43,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted) showMessage(context, errorText(error), error: true);
     } finally {
       if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  Future<void> _toggle(int clubId, bool on) async {
-    try {
-      await Api.setClubOn(clubId, on);
-      if (!mounted) return;
-      showMessage(context, on ? 'Club switched On: its races are open to you.' : 'Club switched Off: hidden, no clocking there.');
-      setState(() => _clubs = Api.myClubs());
-    } catch (error) {
-      if (mounted) showMessage(context, errorText(error), error: true);
     }
   }
 
@@ -114,19 +103,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
           if (snap.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
           if (snap.hasError) return Text(errorText(snap.error!), style: const TextStyle(color: AvColors.muted));
           final clubs = List<Map<String, dynamic>>.from(snap.data?['clubs'] ?? const []);
-          final onCount = clubs.where((c) => c['is_on'] == true).length;
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Text('Switch a club Off to hide it: you cannot clock in its races while it is Off. At least one club stays On.',
-                style: TextStyle(color: AvColors.muted, fontSize: 13)),
-            for (final c in clubs)
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text('${c['club_name']}', style: const TextStyle(fontWeight: FontWeight.w800)),
-                subtitle: Text('Member ID ${c['member_no'] ?? '—'} · ${c['loft_name'] ?? ''}'),
-                value: c['is_on'] == true,
-                onChanged: c['is_on'] == true && onCount == 1 ? null : (v) => _toggle((c['club_id'] as num).toInt(), v),
-              ),
-          ]);
+          return MyClubsList(clubs: clubs);
         },
       );
+}
+
+/// My clubs: each club is "Racing" while it has the member's bird in a race that
+/// is not closed, otherwise "No race now". It changes by itself.
+class MyClubsList extends StatelessWidget {
+  const MyClubsList({super.key, required this.clubs});
+  final List<Map<String, dynamic>> clubs;
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('A club is Racing while it has your bird in a race that is not closed. It changes by itself. One scan of a sticker clocks every club where it is entered.',
+            style: TextStyle(color: AvColors.muted, fontSize: 13)),
+        for (final c in clubs)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('${c['club_name']}', style: const TextStyle(fontWeight: FontWeight.w800)),
+            subtitle: Text('Member ID ${c['member_no'] ?? '—'} · ${c['loft_name'] ?? ''}'),
+            trailing: Text(c['racing'] == true ? 'Racing · ${c['racing_race'] ?? ''}' : 'No race now',
+                style: TextStyle(fontWeight: FontWeight.w700, color: c['racing'] == true ? AvColors.ok : AvColors.muted)),
+          ),
+      ]);
 }

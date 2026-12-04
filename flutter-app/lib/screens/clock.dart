@@ -230,6 +230,9 @@ Future<void> showReceipt(BuildContext context, Map<String, dynamic> d) => showDi
       context: context,
       builder: (context) {
         final accepted = d['status'] == 'accepted';
+        // One sticker in several clubs (sticker-many-clubs.sql): one section per club.
+        final many = (d['results'] is List ? List<Map>.from(d['results'] as List) : const <Map>[]);
+        if (many.length > 1) return _ManyReceipt(d: d, results: many);
         final rows = <(String, String)>[
           ('Race', '${d['race'] ?? '—'}'),
           if (d['club_name'] != null) ('Club', '${d['club_name']}'),
@@ -407,6 +410,58 @@ class ScanSheetState extends State<ScanSheet> {
           ],
         ]),
       ),
+    );
+  }
+}
+
+/// The receipt when one scan reached several clubs: the same arrival time, and
+/// for each club ✓ clocked (flying time, speed), – already clocked, ✗ why not.
+class _ManyReceipt extends StatelessWidget {
+  const _ManyReceipt({required this.d, required this.results});
+  final Map<String, dynamic> d;
+  final List<Map> results;
+
+  @override
+  Widget build(BuildContext context) {
+    final accepted = d['status'] == 'accepted';
+    final clubs = results.where((r) => r['status'] == (accepted ? 'accepted' : 'duplicate')).length;
+    Widget section(Map r) {
+      final (mark, color) = switch (r['status']) {
+        'accepted' => ('✓', AvColors.ok),
+        'duplicate' => ('–', AvColors.muted),
+        _ => ('✗', AvColors.bad),
+      };
+      final detail = switch (r['status']) {
+        'accepted' => ['Flying ${flightTime(r['flight_seconds'])}', if (r['speed_m_per_min'] != null) '${speed(r['speed_m_per_min'])} m/min'].join(' · '),
+        'duplicate' => 'Already clocked at ${phTime(r['received_at_utc'])}',
+        _ => '${r['message'] ?? 'Not clocked.'}',
+      };
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: 22, child: Text(mark, style: TextStyle(fontWeight: FontWeight.w800, color: color))),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${r['club_name'] ?? ''} · ${r['race'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700)),
+              Text(detail, style: const TextStyle(color: AvColors.muted, fontSize: 13)),
+            ]),
+          ),
+        ]),
+      );
+    }
+
+    return AlertDialog(
+      title: Text('${accepted ? 'Pigeon clocked' : 'Already clocked'}${clubs > 1 ? ' · $clubs clubs' : ''}'),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('${d['pigeon_ring'] ?? ''} · ${phTime(d['received_at_utc'])}', style: const TextStyle(fontWeight: FontWeight.w700)),
+          Text(accepted ? 'Same arrival time in every club. Provisional until each club verifies it.' : 'This pigeon already had its receipts.',
+              style: const TextStyle(color: AvColors.muted, fontSize: 13)),
+          const Divider(),
+          for (final r in results) section(r),
+        ]),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('OK'))],
     );
   }
 }
