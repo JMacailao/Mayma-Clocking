@@ -1063,6 +1063,27 @@ DO $$ DECLARE v_user uuid; v_clubA bigint; v_clubB bigint; v_memA bigint; v_memB
   ASSERT r->>'status' = 'rejected' AND (r->>'tries_left')::int = 9 AND r->'results' IS NULL, 'wrong code: one try: ' || r::text;
   DELETE FROM public.member_sticker_attempts;
   PERFORM set_config('request.jwt.claim.sub', '', true);
+  -- A clocked sticker cannot be entered in a new race (any club), by insert or by changing an entry's sticker.
+  INSERT INTO public.barcode_stickers (barcode_number, scratch_code, source) VALUES ('MC-3', 'SCR-MC3', 'manual');
+  INSERT INTO public.races (name, release_location, release_latitude, release_longitude, club_id, open_date, end_date, status, release_at_utc)
+    VALUES ('A Tuesday', 'Point', 13, 121, v_clubA, current_date, current_date + 3, 'open', (now() AT TIME ZONE 'UTC') + interval '1 day') RETURNING id INTO v_raceA2;
+  v_msg := NULL;
+  BEGIN
+    INSERT INTO public.race_entries (race_id, member_id, pigeon_id, distance_m, barcode)
+      SELECT v_raceA2, v_memA, p.id, 120000, 'MC-1' FROM public.pigeons p WHERE p.ring_number = 'PH-MC-A' AND p.club_id = v_clubA;
+  EXCEPTION WHEN check_violation THEN v_msg := SQLERRM; END;
+  ASSERT v_msg LIKE 'Sticker MC-1 was already clocked on % in A Sunday (%). Use a new sticker.', 'a clocked sticker is refused: ' || coalesce(v_msg, 'accepted');
+  INSERT INTO public.race_entries (race_id, member_id, pigeon_id, distance_m, barcode)
+    SELECT v_raceA2, v_memA, p.id, 120000, 'MC-3' FROM public.pigeons p WHERE p.ring_number = 'PH-MC-A' AND p.club_id = v_clubA RETURNING id INTO v_eA2;
+  v_msg := NULL;
+  BEGIN UPDATE public.race_entries SET barcode = 'MC-1' WHERE id = v_eA2; EXCEPTION WHEN check_violation THEN v_msg := SQLERRM; END;
+  ASSERT v_msg LIKE '%already clocked%Use a new sticker.', 'changing an entry to a clocked sticker is refused: ' || coalesce(v_msg, 'accepted');
+  v_msg := NULL;
+  BEGIN
+    INSERT INTO public.race_entries (race_id, member_id, pigeon_id, distance_m, barcode)
+      SELECT r.id, v_memB, p.id, 110000, 'MC-1' FROM public.races r, public.pigeons p WHERE r.name = 'B race' AND p.ring_number = 'PH-MC-A' AND p.club_id = v_clubB;
+  EXCEPTION WHEN check_violation THEN v_msg := SQLERRM; END;
+  ASSERT v_msg LIKE '%already clocked%in another club%', 'another club is told without the other club''s name: ' || coalesce(v_msg, 'accepted');
 END $$;
 
 SELECT 'All database checks passed.' AS result;

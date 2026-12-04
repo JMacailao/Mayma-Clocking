@@ -156,3 +156,60 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public.submit_member_sticker_clock(text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.submit_member_sticker_clock(text) TO authenticated;
+
+-- 2. A clocked sticker cannot be entered again --------------------------------------------------------
+-- Same rules as sticker-barcodes.sql, plus: a sticker that already has a
+-- clocking (any race, any club) cannot go on a new or changed entry.
+CREATE OR REPLACE FUNCTION public.require_registered_race_barcode()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $function$
+DECLARE
+  v_sticker public.barcode_stickers%ROWTYPE;
+  v_used record;
+BEGIN
+  IF NEW.barcode IS NULL OR btrim(NEW.barcode) = '' THEN
+    -- Entries clocked by NFC tag (nfc-tags.sql) do not need a sticker.
+    IF NULLIF(to_jsonb(NEW) ->> 'nfc_tag', '') IS NOT NULL THEN
+      NEW.barcode := NULL;
+      RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'Choose a barcode registered by the Super Admin, or tap the pigeon''s NFC tag.' USING ERRCODE = '23514';
+  END IF;
+
+  NEW.barcode := public.normalize_sticker_code(NEW.barcode);
+  SELECT s.* INTO v_sticker FROM public.barcode_stickers AS s
+  WHERE s.barcode_number = NEW.barcode AND s.is_registered;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Sticker % is not registered this season. Ask the Super Admin to register it first.', NEW.barcode USING ERRCODE = '23514';
+  END IF;
+
+  IF TG_OP = 'INSERT' OR NEW.barcode IS DISTINCT FROM OLD.barcode OR NEW.race_id IS DISTINCT FROM OLD.race_id OR NEW.member_id IS DISTINCT FROM OLD.member_id THEN
+    SELECT c.received_at_utc, r.name AS race_name, r.club_id, cl.name AS club_name INTO v_used
+    FROM public.clock_events AS c
+    JOIN public.race_entries AS o ON o.id = c.race_entry_id
+    JOIN public.races AS r ON r.id = o.race_id
+    JOIN public.clubs AS cl ON cl.id = r.club_id
+    WHERE o.barcode = NEW.barcode AND o.id IS DISTINCT FROM NEW.id
+    ORDER BY c.received_at_utc LIMIT 1;
+    IF FOUND THEN
+      RAISE EXCEPTION 'Sticker % was already clocked on % in %. Use a new sticker.', NEW.barcode,
+        to_char(v_used.received_at_utc + interval '8 hours', 'Mon DD'),
+        CASE WHEN v_used.club_id = (SELECT club_id FROM public.races WHERE id = NEW.race_id) THEN v_used.race_name || ' (' || v_used.club_name || ')' ELSE 'another club' END
+        USING ERRCODE = '23514';
+    END IF;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM public.race_entries AS e
+    JOIN public.barcode_stickers AS o ON o.barcode_number = e.barcode
+    WHERE e.race_id = NEW.race_id AND e.member_id = NEW.member_id AND e.id IS DISTINCT FROM NEW.id
+      AND (
+        (v_sticker.scratch_code IS NOT NULL AND (o.scratch_code = v_sticker.scratch_code OR o.barcode_number = v_sticker.scratch_code))
+        OR o.scratch_code = NEW.barcode
+      )
+  ) THEN
+    RAISE EXCEPTION 'Sticker % clashes with another sticker this member already has in this race. Use a different sticker for this pigeon.', NEW.barcode USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
+$function$;
