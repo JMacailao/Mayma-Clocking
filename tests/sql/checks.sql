@@ -696,6 +696,13 @@ DO $$ DECLARE v_member uuid; v_adminb uuid; v_clubb bigint; v_clubc bigint; v_ad
   v_req := public.admin_join_requests();
   ASSERT v_req->'requests'->0->'same_name'->0->>'member_no' = '99' AND v_req->'requests'->0->'same_loft_name'->0->>'member_no' = '99',
     'the name and the loft name already in the club are shown (any case and spacing): ' || v_req::text;
+  PERFORM set_config('request.jwt.claim.sub', v_member::text, true);
+  ASSERT public.member_join_check(v_clubb, ' SKY loft  B') = '{"same_name": true, "same_loft_name": true}'::jsonb, 'the member is warned before sending';
+  ASSERT public.member_join_check(v_clubb, 'Another Loft') = '{"same_name": true, "same_loft_name": false}'::jsonb, 'a new loft name is not flagged';
+  v_msg := (public.member_my_clubs()->'requests'->0)::text;
+  ASSERT v_msg LIKE '%"same_name": true%' AND v_msg LIKE '%"same_loft_name": true%' AND v_msg NOT LIKE '%member_no%', 'the waiting request warns the member, yes / no only: ' || v_msg;
+  v_msg := NULL;
+  PERFORM set_config('request.jwt.claim.sub', v_adminb::text, true);
   DELETE FROM public.members WHERE club_id = v_clubb AND member_no = '99';
   SELECT array_agg((r->>'id')::bigint) INTO v_ids FROM jsonb_array_elements(v_req->'requests') r;
   v_failed := false; BEGIN PERFORM public.admin_decide_join_requests(v_ids, true, ARRAY['100']); EXCEPTION WHEN unique_violation THEN v_failed := true; END;
