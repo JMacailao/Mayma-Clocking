@@ -6543,3 +6543,66 @@ BEGIN
 END;
 $function$;
 
+-- 3. On / Off by itself -------------------------------------------------------------------------------
+-- Every club of the member is readable (Off never hides anything any more).
+CREATE OR REPLACE FUNCTION public.current_member_ids()
+RETURNS bigint[] LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT public.current_member_all_ids();
+$$;
+
+-- The old switch (apps 1.1.1 and older): does nothing now.
+CREATE OR REPLACE FUNCTION public.member_set_club_on(p_club_id bigint, p_on boolean)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_user uuid := public._member_user();
+BEGIN
+  RETURN;
+END;
+$$;
+
+-- My clubs: "racing" while the member has a bird in a race of that club that
+-- is not closed (racing_race: the soonest one). is_on = racing for old apps.
+CREATE OR REPLACE FUNCTION public.member_my_clubs()
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_user uuid := public._member_user(); v_primary bigint := public.current_member_id();
+  v_name text := (SELECT m.full_name FROM public.members m WHERE m.id = public.current_member_id());
+BEGIN
+  RETURN jsonb_build_object(
+    'clubs', coalesce((SELECT jsonb_agg(jsonb_build_object('club_id', c.id, 'club_name', c.name, 'member_id', m.id, 'member_no', m.member_no,
+        'loft_name', m.loft_name, 'is_on', nr.name IS NOT NULL, 'racing', nr.name IS NOT NULL, 'racing_race', nr.name, 'is_first', m.id = v_primary)
+        ORDER BY m.id = v_primary DESC, c.name)
+      FROM public.member_links l JOIN public.members m ON m.id = l.member_id JOIN public.clubs c ON c.id = l.club_id
+      LEFT JOIN LATERAL (SELECT r.name FROM public.race_entries e JOIN public.races r ON r.id = e.race_id
+        WHERE e.member_id = m.id AND r.club_id = c.id AND r.status <> 'closed'
+        ORDER BY r.release_at_utc NULLS LAST, r.open_date NULLS LAST, r.id LIMIT 1) nr ON true
+      WHERE l.user_id = v_user), '[]'::jsonb),
+    'requests', coalesce((SELECT jsonb_agg(jsonb_build_object('id', r.id, 'club_id', r.club_id, 'club_name', c.name, 'status', r.status, 'created_at', r.created_at, 'loft_name', r.loft_name)
+        || CASE WHEN r.status = 'pending' THEN public._join_matches(r.club_id, v_name, r.loft_name) ELSE '{}'::jsonb END ORDER BY r.created_at DESC)
+      FROM public.club_join_requests r JOIN public.clubs c ON c.id = r.club_id WHERE r.user_id = v_user AND (r.status = 'pending' OR r.decided_at > now() - interval '30 days')), '[]'::jsonb));
+END;
+$$;
+
+-- A club enters the member's first bird in a race that is not closed: tell the
+-- member (only when they are in more than one club).
+CREATE OR REPLACE FUNCTION public._race_entry_member_racing()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE v_race public.races%ROWTYPE; v_club text; v_user uuid;
+BEGIN
+  SELECT * INTO v_race FROM public.races WHERE id = NEW.race_id;
+  IF v_race.status = 'closed' OR to_regprocedure('public._push_queue(uuid,text,text,text,text)') IS NULL THEN RETURN NULL; END IF;
+  IF EXISTS (SELECT 1 FROM public.race_entries e JOIN public.races r ON r.id = e.race_id
+             WHERE e.member_id = NEW.member_id AND r.club_id = v_race.club_id AND r.status <> 'closed' AND e.id < NEW.id) THEN RETURN NULL; END IF;
+  v_user := public._member_link_user(NEW.member_id);
+  IF v_user IS NULL OR (SELECT count(*) FROM public.member_links WHERE user_id = v_user) < 2 THEN RETURN NULL; END IF;
+  SELECT name INTO v_club FROM public.clubs WHERE id = v_race.club_id;
+  PERFORM public._push_queue(v_user, v_club || ' entered your bird', v_race.name, 'pages/member/settings/index.html', 'racing-' || NEW.member_id || '-' || v_race.id);
+  RETURN NULL;
+EXCEPTION WHEN OTHERS THEN
+  RAISE WARNING 'Racing notice not queued: %', SQLERRM;
+  RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION public._race_entry_member_racing() FROM PUBLIC, anon, authenticated;
+DROP TRIGGER IF EXISTS race_entries_zz_member_racing ON public.race_entries;
+CREATE TRIGGER race_entries_zz_member_racing AFTER INSERT ON public.race_entries
+  FOR EACH ROW EXECUTE FUNCTION public._race_entry_member_racing();
+

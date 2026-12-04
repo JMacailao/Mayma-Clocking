@@ -711,24 +711,37 @@ DO $$ DECLARE v_member uuid; v_adminb uuid; v_clubb bigint; v_clubc bigint; v_ad
   ASSERT EXISTS (SELECT 1 FROM public.members WHERE club_id = v_clubb AND member_no = '101' AND loft_name = 'Sky Loft B'), 'member record made in Club B';
   PERFORM set_config('request.jwt.claim.sub', v_member::text, true);
   ASSERT jsonb_array_length(public.member_my_clubs()->'clubs') = 2, 'two clubs in My clubs';
-  ASSERT v_clubb = ANY(public.current_member_club_ids()) AND public.member_id_in_race(v_raceb) IS NOT NULL, 'Club B is On: its races are open to the member';
-  BEGIN PERFORM public.submit_member_clock(v_raceb, '000000'); EXCEPTION WHEN others THEN v_msg := SQLERRM; END;
-  ASSERT coalesce(v_msg, '') NOT LIKE '%not a member of this race%', 'On: clocking passes the club check (' || coalesce(v_msg, 'ok') || ')';
+  -- On / Off is automatic: "racing" while the member has a bird in a race of that club that is not closed.
+  v_req := (SELECT x FROM jsonb_array_elements(public.member_my_clubs()->'clubs') x WHERE (x->>'club_id')::bigint = v_clubb);
+  ASSERT (v_req->>'racing')::boolean = false AND v_req->>'racing_race' IS NULL, 'Club B: no bird entered, not racing: ' || v_req::text;
+  ASSERT v_clubb = ANY(public.current_member_club_ids()) AND public.member_id_in_race(v_raceb) IS NOT NULL, 'nothing is hidden: Club B races are open to the member';
   PERFORM public.member_set_club_on(v_clubb, false);
-  ASSERT NOT (v_clubb = ANY(public.current_member_club_ids())) AND public.member_id_in_race(v_raceb) IS NULL, 'Off: Club B hidden';
-  v_msg := NULL; BEGIN PERFORM public.submit_member_clock(v_raceb, '000000'); EXCEPTION WHEN others THEN v_msg := SQLERRM; END;
-  ASSERT v_msg LIKE '%switched off in Settings%', 'Off: clocking refused (' || coalesce(v_msg, 'no error') || ')';
-  PERFORM public.member_set_club_on(v_clubb, true);
-  -- The first club Off: the member's own records stay readable (Settings keeps working).
-  PERFORM public.member_set_club_on((SELECT club_id FROM public.members WHERE member_no = '161'), false);
+  ASSERT public.member_id_in_race(v_raceb) IS NOT NULL, 'the old switch does nothing';
+  BEGIN PERFORM public.submit_member_clock(v_raceb, '000000'); EXCEPTION WHEN others THEN v_msg := SQLERRM; END;
+  ASSERT coalesce(v_msg, '') NOT LIKE '%not a member of this race%' AND coalesce(v_msg, '') NOT LIKE '%switched off%', 'clocking passes the club check (' || coalesce(v_msg, 'ok') || ')';
+  -- The club enters the member's bird: Club B is racing, and the member is told once.
+  INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth) VALUES (v_member, 'https://push.invalid/racing', repeat('p', 60), repeat('a', 20));
+  INSERT INTO public.barcode_stickers (barcode_number, source) VALUES ('RC-1', 'manual'), ('RC-2', 'manual');
+  INSERT INTO public.pigeons (club_id, member_id, ring_number, bird_name, color, loft_name, photo_path, bond_type)
+    SELECT v_clubb, m.id, ring, 'Racer', 'Blue', 'Loft', 'x/y.jpg', 'ring' FROM public.members m, unnest(ARRAY['PH-RC-1', 'PH-RC-2']) ring WHERE m.club_id = v_clubb AND m.member_no = '101';
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  INSERT INTO public.race_entries (race_id, member_id, pigeon_id, distance_m, barcode)
+    SELECT v_raceb, p.member_id, p.id, 1000, 'RC-' || right(p.ring_number, 1) FROM public.pigeons p WHERE p.ring_number IN ('PH-RC-1', 'PH-RC-2') AND p.club_id = v_clubb;
+  ASSERT (SELECT count(*) FROM public.push_outbox WHERE user_id = v_member AND title = 'Club B entered your bird' AND body = 'B race') = 1, 'the member is told once, for the first bird';
+  PERFORM set_config('request.jwt.claim.sub', v_member::text, true);
+  v_req := (SELECT x FROM jsonb_array_elements(public.member_my_clubs()->'clubs') x WHERE (x->>'club_id')::bigint = v_clubb);
+  ASSERT (v_req->>'racing')::boolean AND v_req->>'racing_race' = 'B race' AND (v_req->>'is_on')::boolean, 'Club B racing: ' || v_req::text;
+  -- The race closes: not racing any more, but the member still sees the race and the bird.
+  UPDATE public.races SET status = 'closed' WHERE id = v_raceb;
+  v_req := (SELECT x FROM jsonb_array_elements(public.member_my_clubs()->'clubs') x WHERE (x->>'club_id')::bigint = v_clubb);
+  ASSERT NOT (v_req->>'racing')::boolean, 'race closed: Club B not racing: ' || v_req::text;
   EXECUTE 'SET LOCAL ROLE authenticated';
-  ASSERT (SELECT count(*) FROM public.members WHERE member_no = '161') = 1, 'own first-club record still readable while Off';
-  ASSERT (SELECT count(*) FROM public.clubs WHERE id = (SELECT club_id FROM public.members WHERE member_no = '161')) = 1, 'own club name still readable while Off';
+  ASSERT (SELECT count(*) FROM public.race_entries WHERE race_id = v_raceb) = 2, 'past entries still visible after the race closed';
+  ASSERT (SELECT count(*) FROM public.members WHERE member_no = '161') = 1, 'own first-club record readable';
   EXECUTE 'RESET ROLE';
-  -- At least one club stays On.
-  v_failed := false; BEGIN PERFORM public.member_set_club_on(v_clubb, false); EXCEPTION WHEN invalid_parameter_value THEN v_failed := true; END;
-  ASSERT v_failed, 'the last club On cannot be switched Off';
-  PERFORM public.member_set_club_on((SELECT club_id FROM public.members WHERE member_no = '161'), true);
+  UPDATE public.races SET status = 'open' WHERE id = v_raceb;
+  DELETE FROM public.race_entries WHERE race_id = v_raceb AND barcode IN ('RC-1', 'RC-2');
+  DELETE FROM public.push_subscriptions WHERE endpoint = 'https://push.invalid/racing';
   -- Season standings: the member can choose Club B.
   ASSERT (public.season_standings(NULL, v_clubb)->>'club_id')::bigint = v_clubb AND jsonb_array_length(public.season_standings(NULL, NULL)->'clubs') = 2, 'standings for either club';
   ASSERT (public.season_standings(NULL, 999999)->>'club_id')::bigint <> 999999, 'not for a club the member is not in';
