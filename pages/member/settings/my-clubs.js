@@ -1,4 +1,5 @@
-// Member Settings → My clubs: the clubs this member belongs to (On / Off), join
+// Member Settings → My clubs: the clubs this member belongs to (racing or not:
+// automatic, sticker-many-clubs.sql), join
 // requests waiting for approval, and "Join another club" (member-clubs.sql).
 import { supabase, escapeHTML, message, authError } from '../../../assets/js/shared.js';
 import { dmsText } from '../../../assets/js/my-coordinates.js';
@@ -21,12 +22,11 @@ export async function mountMyClubs(panel) {
   const free = (allClubs || []).filter(c => !taken.has(c.club_id));
   const firstLoft = clubs.find(c => c.is_first)?.loft_name || clubs[0]?.loft_name || '';
   const firstClub = clubs.find(c => c.is_first)?.club_name || clubs[0]?.club_name || 'my first club';
-  const onCount = clubs.filter(c => c.is_on).length;
-  panel.innerHTML = `<div class="panel-heading"><h3>My clubs</h3><span class="count-pill">${clubs.filter(c => c.is_on).length} on</span></div>
-    <p class="small">Switch a club Off to hide it: you cannot clock in its races while it is Off. At least one club stays On. To clock in a club, your bird must be entered in its race (its NFC tag or sticker on that club's Race entries).</p>
-    <ul class="my-clubs">${clubs.map(c => `<li class="${c.is_on ? 'is-on' : 'is-off'}">
+  panel.innerHTML = `<div class="panel-heading"><h3>My clubs</h3><span class="count-pill">${clubs.filter(c => c.racing).length} racing</span></div>
+    <p class="small">A club is <strong>Racing</strong> while it has your bird entered in a race that is not closed, and <strong>No race now</strong> after its races close. It changes by itself. One scan of a sticker clocks every club where that sticker is entered.</p>
+    <ul class="my-clubs">${clubs.map(c => `<li class="${c.racing ? 'is-on' : 'is-off'}">
       <div><strong>${escapeHTML(c.club_name)}</strong><span class="small">Member ID ${escapeHTML(c.member_no || '—')} · ${escapeHTML(c.loft_name || '')}</span></div>
-      <label class="my-club-switch"><input type="checkbox" role="switch" data-club-on="${c.club_id}" ${c.is_on ? 'checked' : ''} ${c.is_on && onCount === 1 ? 'disabled title="Keep at least one club On"' : ''} aria-label="${escapeHTML(c.club_name)} on or off"><span>${c.is_on ? 'On' : 'Off'}</span></label></li>`).join('')}</ul>
+      <span class="my-club-status" data-club-status="${c.club_id}">${c.racing ? `● Racing · ${escapeHTML(c.racing_race || '')}` : '○ No race now'}</span></li>`).join('')}</ul>
     ${requests.length ? `<h4 class="my-clubs-sub">Join requests</h4><ul class="my-clubs my-clubs-requests">${requests.map(r => `<li><div><strong>${escapeHTML(r.club_name)}</strong><span class="small">${r.status === 'pending' ? 'Waiting for the club to approve' : r.status === 'approved' ? 'Approved' : 'Declined by the club'}</span>${r.status === 'pending' ? joinWarning(r) : ''}</div>${r.status === 'pending' ? `<button class="text-button danger-text" type="button" data-cancel-join="${r.id}">Cancel</button>` : `<span class="tag ${r.status === 'approved' ? 'verified' : 'closed'}">${r.status === 'approved' ? 'Approved' : 'Declined'}</span>`}</li>`).join('')}</ul>` : ''}
     <details class="my-clubs-join"${free.length ? '' : ' hidden'}><summary class="button secondary">＋ Join another club</summary>
       <form class="form-grid" data-join-form>
@@ -42,18 +42,6 @@ export async function mountMyClubs(panel) {
         <label class="field"><span>Message (optional)</span><input name="message" maxlength="500" placeholder="e.g. I race with my loft in Lipa"></label>
         <div class="form-actions"><button class="button primary" type="submit">Send request</button></div>
       </form></details>`;
-  panel.querySelectorAll('[data-club-on]').forEach(box => box.onchange = async () => {
-    box.disabled = true;
-    const { error: setError } = await supabase.rpc('member_set_club_on', { p_club_id: Number(box.dataset.clubOn), p_on: box.checked });
-    box.disabled = false;
-    if (setError) { box.checked = !box.checked; message(authError(setError), 'error'); return; }
-    box.nextElementSibling.textContent = box.checked ? 'On' : 'Off'; box.closest('li').className = box.checked ? 'is-on' : 'is-off';
-    // The last club On cannot be switched Off.
-    const boxes = [...panel.querySelectorAll('[data-club-on]')], on = boxes.filter(b => b.checked).length;
-    boxes.forEach(b => { b.disabled = b.checked && on === 1; b.title = b.disabled ? 'Keep at least one club On' : ''; });
-    message(box.checked ? 'Club switched On: its races are open to you.' : 'Club switched Off: hidden, no clocking there.', 'success');
-    window.dispatchEvent(new Event('app:refresh'));
-  });
   panel.querySelectorAll('[data-cancel-join]').forEach(button => button.onclick = async () => {
     const { error: cancelError } = await supabase.rpc('member_cancel_join', { p_request_id: Number(button.dataset.cancelJoin) });
     if (cancelError) { message(authError(cancelError), 'error'); return; }

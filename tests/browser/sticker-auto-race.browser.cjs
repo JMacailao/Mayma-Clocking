@@ -14,5 +14,17 @@ module.exports = async (page, { open, check, sample, OUT }) => {
   const receipt = await page.locator('[data-receipt-list]').innerText().catch(() => '');
   check(/Batangas Derby/.test(receipt) && /Club\s+JMB Club/.test(receipt), `receipt shows race and club (${receipt.replace(/\s+/g, ' ').slice(0, 120)})`);
   await page.keyboard.press('Escape');
+  // One sticker in two clubs: one receipt, one line per club.
+  await page.evaluate(() => { window.FAKE.rpc.submit_member_sticker_clock = () => ({ status: 'accepted', receipt_id: 103, pigeon_ring: 'PH-2', race: 'Batangas Derby', club_name: 'JMB Club', received_at_utc: '2026-11-26 02:42:15',
+    results: [{ status: 'accepted', club_name: 'JMB Club', race: 'Batangas Derby', received_at_utc: '2026-11-26 02:42:15', flight_seconds: 11535, speed_m_per_min: 1234.567 },
+      { status: 'accepted', club_name: 'Lipa Flyers', race: 'Lipa Derby', received_at_utc: '2026-11-26 02:42:15', flight_seconds: 11235, speed_m_per_min: 1198.33 },
+      { status: 'rejected', club_name: 'Quezon Racers', race: 'Quezon Derby', message: 'Quezon Derby (Quezon Racers) has not been released yet.' }] }); });
+  await page.fill('#member-clock-form [name="barcode"]', '4827 1936');
+  await page.getByRole('button', { name: 'Submit clocking' }).click();
+  await page.waitForTimeout(400);
+  const multi = await page.locator('[data-receipt-dialog]').innerText().catch(() => '');
+  check(/Pigeon clocked · 2 clubs/.test(multi) && /JMB Club · Batangas Derby/.test(multi) && /Lipa Flyers · Lipa Derby/.test(multi) && /1,198\.330 m\/min/.test(multi) && /Quezon Racers[\s\S]*not been released yet/.test(multi) && !/Release point/.test(multi), `receipt lists each club (${multi.replace(/\s+/g, ' ').slice(0, 220)})`);
+  await page.locator('[data-receipt-dialog] .clock-receipt').screenshot({ path: `${OUT}/sticker-many-clubs.png` });
+  await page.keyboard.press('Escape');
   await page.locator('#member-clock-form').screenshot({ path: `${OUT}/sticker-no-race.png` });
 };
